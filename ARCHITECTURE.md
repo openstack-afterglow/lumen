@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "3b4fcc6e882f04955e64d9e9f97d69c8df832ef1a34e7a8c7c137035b47ef1bf",
-  "reviewed_at": "2026-12-09T16:31:10Z",
-  "summary": "Drover managed-sandbox controller integrated onto 0.6.22 dev: journal migration renumbered to 042, managed pools excluded from sandbox tool selection, precheck merged with the renewable-source validation (CA expiry kept), Kolla controller-conf volume; sandbox activation stays externally blocked"
+  "source_sha256": "0600b0f23d2c114cbdaf487aea1ca67e9c187d57e0887d85ffe70600228067da",
+  "reviewed_at": "2026-12-09T16:35:44Z",
+  "summary": "Drover integration follow-up: CHANGELOG and OpenSpec notes; test fixture for two-phase Kubernetes cleanup; no further source change"
 }
 ```
 <!-- architecture-review:end -->

@@ -2,8 +2,10 @@
 
 ## Unreleased
 
-- Add controller-only Drover cluster creation and operation recovery with a fenced durable generation journal (migration 042). The project-scoped password and CA remain controller-only; pending pools cannot accept sandbox work.
+- Add controller-only Drover cluster creation and operation recovery with a fenced durable generation journal (migration 042, additive). The project-scoped password and CA remain controller-only; pending pools cannot accept sandbox work, and Drover-managed pools are not selectable for sandbox tools until a qualified generation is activated.
 - Drover success does not activate sandboxes: a compatible scoped kubeconfig and trusted runtime/CNI qualification contract remain unavailable. No live Drover or production acceptance is claimed. Before converting a static pool, drain existing resources under the previous configuration.
+- Integrated onto the 0.6.22 line: the journal migration was renumbered from the reserved 032 to 042 because 033-041 are already applied in production; the Kolla precheck keeps the renewable-source validation and adds the controller-only Drover identity and mount checks (CA expiry is still enforced).
+
 ## 0.6.22 — 2026-12-09 (published and deployed; sandbox runtime remains off)
 
 - **릴리스 / Release:** 불변 tag `0.6.22`(`262fae08`)를 발행하고 DMS Lab 세 컨트롤러에 2026-12-09 15:30 UTC에 배포했다. migration 041을 같은 drain된 cohort에서 적용했다. 수신증은 `docs/testing.md`에 있다. / Published immutable tag `0.6.22` (`262fae08`) and deployed it to the three DMS Lab controllers on 2026-12-09 at 15:30 UTC. Migration 041 was applied in the same drained cohort. The receipt is in `docs/testing.md`.

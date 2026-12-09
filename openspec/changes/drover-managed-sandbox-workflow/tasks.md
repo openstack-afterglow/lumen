@@ -20,3 +20,4 @@
 - [ ] Run scoped and required project gates; update architecture, operations, security, testing and changelog with source and actual evidence.
 - [ ] Build affected images and execute supported architectures. Validate the canonical deployment path in an authorized non-production environment.
 - [ ] Obtain the external Drover contract and actual qualified cluster, then verify real isolated agent sandbox creation, execution and cleanup. Do not mark live or production acceptance based on fixture results.
+- [x] Integrate the work onto the 0.6.22 dev line (journal migration renumbered 032 to 042, managed pools excluded from sandbox tool selection, precheck merged with the renewable-source validation) and pass the contract, integration and system gates. Still not released or deployed.
