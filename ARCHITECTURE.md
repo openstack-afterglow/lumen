@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "01ea64bb0615e418c02c811ec90d2c6012b927f397e23c50a0be29a048be7953",
-  "reviewed_at": "2026-12-09T16:57:19Z",
-  "summary": "Model tiers: migration 043, admin model-tiers API replaces model-recommendations, features.model_tier admission and tier-chain fallback, role defaults; docs and tests updated"
+  "source_sha256": "ea1ae153733eb531acdb7b6ede2c35bd67cfb0936bf18a137ac3572a2ad7a54f",
+  "reviewed_at": "2026-12-09T17:02:14Z",
+  "summary": "Model tiers: migration 043 test coverage fixes"
 }
 ```
 <!-- architecture-review:end -->
