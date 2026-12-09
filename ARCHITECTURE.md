@@ -6,7 +6,7 @@ Lumen은 owned provider transport(`provider_client` + private Bifrost converter)
 
 - Repository: https://github.com/openstack-afterglow/lumen
 - 분석 기준: `dev` branch, 현재 working tree source와 설정
-- 버전: package/runtime/lock/Kolla image default는 `0.6.22`(모델 추천·같은 그룹 fallback, 진행 중 run을 막지 않는 표시 순서 변경, 사용자 쿼터 지갑/도메인 풀 사용량 분리; 릴리스 준비, 아직 발행·배포 전)이다. 현재 운영 버전은 `0.6.21`이며 DMS Lab 컨트롤러 3대에 배포되어 있다. 0.6.22는 additive migration 041을 추가하며 schema-first 전환(drain → backup → migrate → 호환 writer 시작)과 혼합 writer 금지 조건을 따른다. 운영 수신증과 유료 SDK 호출 범위는 `docs/testing.md`에 기록한다.
+- 버전: package/runtime/lock/Kolla image default는 `0.6.22`(모델 추천·같은 그룹 fallback, 진행 중 run을 막지 않는 표시 순서 변경, 사용자 쿼터 지갑/도메인 풀 사용량 분리)이다. 불변 tag `0.6.22`(`262fae08`)를 2026-12-09 DMS Lab 컨트롤러 3대에 배포했다. 0.6.22는 additive migration 041을 추가했으며 schema-first 전환(drain → backup → migrate → 호환 writer 시작)과 혼합 writer 금지 조건을 따랐다. 선택 도구 sandbox runtime은 끈 상태다. 운영 수신증은 `docs/testing.md`에 기록한다.
 - 주요 실행 단위: FastAPI API(`lumen/main.py`), durable worker(`lumen/worker.py`), migration CLI(`lumen/scripts/migrate.py`), migration 이후 provider bootstrap CLI(`lumen/scripts/seed_providers.py`), 독립 `lumen-sdk`, 선택적 local Console(`lumen_console/`)
 
 짧게 말하면 대부분의 HTTP route는 인증·scope·입력 검증과 journal 조회만 담당하고, `chat_admission`이 실행에 필요한 권한·context·provider/model·extension snapshot을 고정한다. `durable_runs`가 MariaDB transaction으로 intent/run/event를 기록하고, worker가 lease를 획득해 provider·tool을 실행한다. Redis는 일반 run wakeup 최적화지만 realtime 한 번 쓰는 connect ticket에는 필수다. Realtime 예외는 API WebSocket process가 직접 lease를 소유하며 양방향 provider audio를 relay/정산한다.
@@ -690,8 +690,8 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 {
   "schema_version": 1,
   "source_sha256": "f0881f7c94e9741374e931cd72c9444456b34e999a9bfac674e23581d0a5f6a3",
-  "reviewed_at": "2026-12-09T14:43:31Z",
-  "summary": "Release 0.6.22 integration: forward-migration historical comparison projects the additive 041 llm_models delta; model recommendations, reorder without active-run fence, quota payer split; Drover excluded"
+  "reviewed_at": "2026-12-09T16:06:49Z",
+  "summary": "0.6.22 publication and rollout receipt recorded in CHANGELOG, ARCHITECTURE version line and docs/testing.md; no source change"
 }
 ```
 <!-- architecture-review:end -->
