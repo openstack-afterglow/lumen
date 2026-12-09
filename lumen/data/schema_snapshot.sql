@@ -1507,11 +1507,18 @@ CREATE TABLE `llm_models` (
   `model_kind` varchar(16) NOT NULL DEFAULT 'text',
   `media_pricing` longtext CHARACTER SET utf8mb4 COLLATE utf8mb4_bin DEFAULT NULL CHECK (json_valid(`media_pricing`)),
   `sort_order` int NOT NULL DEFAULT 0,
+  `recommend_rank` int DEFAULT NULL,
+  `fallback_group` varchar(64) DEFAULT NULL,
+  `is_default_chat` tinyint(1) NOT NULL DEFAULT 0,
+  `default_chat_slot` int GENERATED ALWAYS AS (case when `is_default_chat` then 1 else NULL end) STORED,
   PRIMARY KEY (`id`),
   UNIQUE KEY `uq_llm_models_provider_model` (`provider_id`,`model_name`),
+  UNIQUE KEY `uq_llm_models_recommend_rank` (`recommend_rank`),
+  UNIQUE KEY `uq_llm_models_default_chat` (`default_chat_slot`),
   KEY `idx_llm_models_active` (`is_active`),
   CONSTRAINT `llm_models_ibfk_1` FOREIGN KEY (`provider_id`) REFERENCES `llm_providers` (`id`) ON DELETE CASCADE,
-  CONSTRAINT `chk_llm_models_sort_order` CHECK (`sort_order` >= 0)
+  CONSTRAINT `chk_llm_models_sort_order` CHECK (`sort_order` >= 0),
+  CONSTRAINT `chk_llm_models_recommend_rank` CHECK (`recommend_rank` >= 1)
 ) ENGINE=InnoDB;
 
 CREATE TABLE `llm_provider_accounts` (

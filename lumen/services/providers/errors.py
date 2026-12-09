@@ -76,10 +76,11 @@ _SUBSCRIPTION_MESSAGES = {
 class ProviderSubscriptionError(RuntimeError):
     """Safe subscription failure with a stable client-facing code and status."""
 
-    def __init__(self, code: str, status_code: int):
+    def __init__(self, code: str, status_code: int, *, fallback_eligible: bool = False):
         if code not in _SUBSCRIPTION_MESSAGES:
             raise ValueError("unknown provider subscription error code")
         self.code = code
         self.status_code = status_code
+        self.fallback_eligible = fallback_eligible
         self.message = _SUBSCRIPTION_MESSAGES[code]
         super().__init__(self.message)

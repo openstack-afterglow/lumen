@@ -215,8 +215,13 @@ async def _lock_mutable_route(
     *,
     provider_id: int,
     model_ids: set[int] | None = None,
+    fence_active_runs: bool = True,
 ) -> tuple[LlmProvider | None, list[LlmModel]]:
-    """Lock provider then models so run creation and configuration mutation serialize."""
+    """Lock provider then models so run creation and configuration mutation serialize.
+
+    ``fence_active_runs=False`` is only for display rank, which no frozen run snapshot reads;
+    the row locks still serialize it with run creation.
+    """
     provider = (
         await session.execute(select(LlmProvider).where(LlmProvider.id == provider_id).execution_options(populate_existing=True).with_for_update())
     ).scalar_one_or_none()
@@ -229,6 +234,9 @@ async def _lock_mutable_route(
     models = (await session.execute(stmt)).scalars().all()
     if model_ids is not None and {model.id for model in models} != model_ids:
         raise ProviderNotFoundError("모델을 찾을 수 없습니다")
+
+    if not fence_active_runs:
+        return provider, models
 
     active_runs = (
         select(ChatRunProvider.run_id)
@@ -378,6 +386,7 @@ def _resolved_model(model: LlmModel, provider: LlmProvider, *, ref=None, require
         **context_tiers,
         "provider_id": provider.id,
         "model_id": model.id,
+        "fallback_group": getattr(model, "fallback_group", None),
         "config_version_hash": config_version_hash,
         "capabilities": capabilities,
         "reasoning_unsupported": reasoning_explicitly_unsupported(
@@ -951,6 +960,36 @@ async def resolve_model_by_id(
                 return _resolved_model(model, provider, required_capabilities=required_capabilities)
             except ProviderConfigurationChangedError:
                 return None
+    except OperationalError as exc:
+        mark_db_unhealthy()
+        raise ChatStorageUnavailable("chat DB 오류") from exc
+
+
+async def resolve_fallback_models(group: str, *, exclude: set[int], required_capabilities: tuple[str, ...]) -> list[dict]:
+    """Resolve active same-group candidates with normal credential selection, in recommendation order."""
+    factory = _require_db()
+    try:
+        async with factory() as session:
+            rows = (await session.execute(
+                select(LlmModel, LlmProvider)
+                .join(LlmProvider, LlmModel.provider_id == LlmProvider.id)
+                .where(
+                    LlmModel.fallback_group == group,
+                    LlmModel.recommend_rank.is_not(None),
+                    LlmModel.id.not_in(exclude),
+                    LlmModel.model_kind == "text",
+                    LlmModel.is_active.is_(True),
+                    LlmProvider.is_active.is_(True),
+                )
+                .order_by(LlmModel.recommend_rank)
+            )).all()
+            routes = []
+            for model, provider in rows:
+                try:
+                    routes.append(_resolved_model(model, provider, required_capabilities=required_capabilities))
+                except ProviderConfigurationChangedError:
+                    continue
+            return routes
     except OperationalError as exc:
         mark_db_unhealthy()
         raise ChatStorageUnavailable("chat DB 오류") from exc

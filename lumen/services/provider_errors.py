@@ -65,6 +65,10 @@ class APIConnectionError(ProviderError):
     code = "provider_transport_outcome_unknown"
 
 
+class ProviderProtocolError(APIConnectionError):
+    """Unclassified provider response; may hide a policy or request refusal."""
+
+
 class OpenAIServiceTierMismatch(APIConnectionError):
     code = "openai_service_tier_mismatch"
 

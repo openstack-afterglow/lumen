@@ -1514,7 +1514,7 @@ async def test_admin_reorder_missing_provider_is_404_without_mutation(provider_d
 
 
 @pytest.mark.parametrize("run_model_id", [11, None])
-async def test_admin_reorder_active_run_409_preserves_all_ranks(provider_db, admin_client, run_model_id):
+async def test_admin_reorder_succeeds_while_provider_run_is_active(provider_db, admin_client, run_model_id):
     add_provider, add_model, _ = provider_db
     add_provider(provider_type="openai")
     add_model("first", model_id=11, sort_order=7)
@@ -1526,14 +1526,13 @@ async def test_admin_reorder_active_run_409_preserves_all_ranks(provider_db, adm
             text("INSERT INTO chat_run_providers VALUES ('active-reorder', 1, :model_id)"),
             {"model_id": run_model_id},
         )
-    before = await _persisted_provider_catalog()
     response = await admin_client.post("/v1/admin/models/reorder", json={
         "provider_id": 1, "expected_model_ids": [11, 12, 13], "model_ids": [12, 13, 11],
     })
-    assert response.status_code == 409, response.text
-    assert "실행 중인" in response.json()["detail"]
+    assert response.status_code == 204, response.text
     assert response.headers["cache-control"] == "no-store"
-    assert await _persisted_provider_catalog() == before
+    _providers, models = await _persisted_provider_catalog()
+    assert {row["id"]: row["sort_order"] for row in models} == {12: 0, 13: 1, 11: 2}
 
 
 @pytest.mark.parametrize("kind", ["image", "tts", "stt", "realtime"])

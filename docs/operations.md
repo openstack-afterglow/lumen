@@ -509,6 +509,14 @@ Original-token attenuation cutover는 새 SQL migration을 추가하지 않고 �
 
 적용된 SQL migration/checksum은 immutable이다. 유지보수 cutover는 admission 차단·API/worker/controller stop → backup/DB readiness → `lumen-migrate --apply` → 호환 API/worker/controller start 순서다. 적용 뒤 동일 command를 다시 실행해 pending migration이 없는지 확인한다. Kolla의 migration-before-start 자동화만으로 **기존 실행 중인 컨테이너를 중지했다는 뜻은 아니다**. rolling mixed-version deployment는 지원 전제가 아니다.
 
+### Chat model recommendations (migration 041)
+
+The schema-first cutover adds unseeded settings. Register the actual provider model rows first. As a system admin, send `PUT /v1/admin/model-recommendations` with `{"items":[{"model_id":42,"fallback_group":"equivalent-tier"}],"default_model_id":42}`. Order defines recommendation rank; repeat the group only for interchangeable models. A `null` group disables fallback; a `null` default clears the default. At most 16 distinct active text models are accepted. `{"items":[],"default_model_id":null}` clears the configuration.
+
+`GET /v1/admin/model-recommendations` returns the same shape with `rank` on each item. Both endpoints use `Cache-Control: no-store`. `/v1/admin/models` and `/v1/chat/models` expose `recommend_rank`, `is_default_chat`, and `fallback_group` without changing existing model list order. Reasoning remains request-controlled (`auto` when omitted).
+
+`GET /v1/runs/{run_id}/events` emits `event: model_fallback` with the usual `event_id`, `run_id`, `seq`, `type`, `created_at`, and `payload`. The payload contains `kind: "model_fallback"`, `from_model_row_id`, `to_model_row_id`, and `reason_code` (`provider_unavailable`, `rate_limited`, `timeout`, or `model_unavailable`). Accessible message history projects this payload into `execution.activity`. Uncertain provider attempts may still hold credits when another model completes; reconcile unknown holds against provider evidence, not the presence of a fallback event.
+
 ### Prepaid domain pools (migration 037)
 
 After the schema-first cutover, a system administrator must fund each inference domain using `POST /v1/admin/domain-pools/{domain_id}/topups` with `Idempotency-Key` and `{amount_credits, note?}`. Use a fresh key for each distinct deposit; replay the same key and body after an uncertain response. `GET /v1/admin/domain-pools` lists provisioned pools. Admin PATCH accepts `admin_ceiling_credits` and `is_active`. Human domain managers use GET/PATCH `/v1/domain-pool` with `manager_monthly_limit_credits`; `null` clears a monthly limit, while `0` blocks paid work. All amounts support eight decimal places.

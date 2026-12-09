@@ -42,6 +42,18 @@ def _before_billing(entry, *, columns):
     return ddl, sorted((row[:-len(columns)] for row in rows), key=repr)
 
 
+def _before_recommendations(entry):
+    """Project only the additive 041 delta away: llm_models recommendation columns, their CHECK and row values."""
+    columns = ("recommend_rank", "fallback_group", "is_default_chat", "default_chat_slot")
+    ddl, rows = _without_secondary_keys(entry)
+    ddl = [
+        line for line in ddl
+        if not any(line.lstrip().startswith(f"`{column}` ") for column in columns)
+        and "chk_llm_models_recommend_rank" not in line
+    ]
+    return ddl, [row[:-len(columns)] for row in rows]
+
+
 
 pytestmark = pytest.mark.integration
 
@@ -257,7 +269,7 @@ async def test_pristine_published_upgrade_preserves_ciphertext_generations_attem
     attempt_credential = (await database.sql("SELECT credential_id FROM llm_provider_auth_attempts")).scalar_one()
     assert (await database.sql("SELECT a.provider_id FROM llm_provider_credentials c JOIN llm_provider_accounts a ON a.id=c.account_id WHERE c.id=%s", (attempt_credential,))).scalar_one() == 74
     after = await database.snapshot()
-    assert _without_secondary_keys(after['llm_models']) == _without_secondary_keys(before['llm_models'])
+    assert _before_recommendations(after['llm_models']) == _without_secondary_keys(before['llm_models'])
     assert after['chat_usage_logs'][1][0][:len(before['chat_usage_logs'][1][0])] == before['chat_usage_logs'][1][0]
     before_ddl, before_rows = before['chat_runs']
     after_ddl, after_rows = after['chat_runs']
@@ -297,7 +309,8 @@ async def test_exact_historical_receipt_is_preserved_without_replaying027(databa
     assert _before_billing(after["chat_usage_logs"], columns=usage_columns) == _without_secondary_keys(before["chat_usage_logs"])
     assert all(row[-4:] == (None, "user", None, None) for row in after["chat_usage_logs"][1])
     for table in ('llm_provider_accounts','llm_provider_credentials','chat_provider_usage','chat_run_providers','llm_models'):
-        assert _without_secondary_keys(after[table]) == _without_secondary_keys(before[table])
+        projected = _before_recommendations(after[table]) if table == 'llm_models' else _without_secondary_keys(after[table])
+        assert projected == _without_secondary_keys(before[table])
     for receipt in before['schema_migrations'][1]:
         assert receipt in after['schema_migrations'][1]
     assert not any('INSERT INTO' in sql and 'llm_provider_accounts' in sql for sql in migration_statements)

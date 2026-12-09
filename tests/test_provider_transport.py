@@ -10,6 +10,7 @@ from types import SimpleNamespace
 import pytest
 
 from lumen.services import provider_client as client
+from lumen.services.durable_runs.model_fallback import failure_reason
 from lumen.services.provider_errors import APIConnectionError, AuthenticationError, BadRequestError, InternalServerError
 from lumen.services.providers import chatgpt_transport, credentials
 from lumen.services.providers.errors import ProviderSubscriptionError
@@ -547,6 +548,29 @@ async def test_ambiguous_disconnect_is_never_replayed(monkeypatch):
             await client.acompletion("gpt", [], custom_llm_provider="openai", api_key="key", provider_once=True)
         assert not raised.value.known_rejection
         assert len(fixture.requests) == 1
+
+
+@pytest.mark.parametrize("status,reason", [(502, "provider_unavailable"), (504, "timeout")])
+async def test_attested_upstream_connection_failure_preserves_fallback_reason(monkeypatch, status, reason):
+    async with http_fixture({"status": status, "body": {"error": {"code": "upstream_connection_failed"}}}) as fixture:
+        await connect_runtime(monkeypatch, fixture)
+        with pytest.raises(APIConnectionError) as raised:
+            await client.acompletion_stream("gpt", [], custom_llm_provider="openai", api_key="key")
+        assert failure_reason(raised.value) == reason
+        assert len(fixture.requests) == 1
+
+
+async def test_policy_stream_failure_does_not_look_like_a_retryable_disconnect(monkeypatch):
+    async with http_fixture({
+        "body": sse({"type": "error", "error": {"code": "content_filter"}}),
+        "headers": {"Content-Type": "text/event-stream"},
+    }) as fixture:
+        await connect_runtime(monkeypatch, fixture)
+        provider = await client.acompletion_stream("gpt", [], custom_llm_provider="openai", api_key="key")
+        with pytest.raises(APIConnectionError) as raised:
+            async for _ in provider:
+                pytest.fail("policy error became a provider output")
+        assert failure_reason(raised.value) is None
 
 
 @pytest.mark.asyncio

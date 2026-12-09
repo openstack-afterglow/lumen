@@ -927,6 +927,13 @@ class RunStageChangedPayload(_StrictModel):
         return self
 
 
+class ModelFallbackPayload(_StrictModel):
+    kind: Literal["model_fallback"]
+    from_model_row_id: ModelRowId
+    to_model_row_id: ModelRowId
+    reason_code: Literal["provider_unavailable", "rate_limited", "timeout", "model_unavailable"]
+
+
 class RunWarningPayload(_StrictModel):
     code: str = Field(min_length=1, max_length=100)
     safe_message: str = Field(min_length=1, max_length=2_000)
@@ -1100,6 +1107,11 @@ class RunStageChangedEvent(_RunEvent):
     payload: RunStageChangedPayload
 
 
+class ModelFallbackEvent(_RunEvent):
+    type: Literal["model_fallback"]
+    payload: ModelFallbackPayload
+
+
 class RunWarningEvent(_RunEvent):
     type: Literal["run.warning"]
     payload: RunWarningPayload
@@ -1188,6 +1200,7 @@ class ChildCompletedEvent(_RunEvent):
 ChatRunEvent = Annotated[
     RunStartedEvent
     | RunStageChangedEvent
+    | ModelFallbackEvent
     | RunWarningEvent
     | ContextUpdatedEvent
     | MessageCreatedEvent
