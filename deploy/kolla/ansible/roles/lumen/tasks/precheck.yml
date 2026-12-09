@@ -122,12 +122,18 @@
 
     - name: Precheck | Run validator in canonical release image
       ansible.builtin.command:
-        argv: "{{ ['docker', 'run', '--rm', '-i', '--pull=never', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--user', '0', '--volume', lumen_precheck_script.path ~ ':/precheck.py:ro'] + (['--volume', lumen_controller_secrets_dir ~ ':/etc/lumen/controller:ro'] if lumen_runtime_enabled | bool else []) + (['--volume', lumen_worker_secrets_dir ~ ':/etc/lumen/worker-precheck:ro'] if lumen_runtime_enabled | bool and enable_lumen_worker | bool else []) + ['--entrypoint', 'python', lumen_api_image_ref, '/precheck.py', 'material'] }}"
+        argv: "{{ ['docker', 'run', '--rm', '-i', '--pull=never', '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--user', '0', '--volume', lumen_precheck_script.path ~ ':/precheck.py:ro'] + (['--volume', lumen_controller_secrets_dir ~ ':/etc/lumen/controller:ro'] if lumen_runtime_enabled | bool else []) + (['--volume', lumen_worker_secrets_dir ~ ':/etc/lumen/worker-precheck:ro'] if lumen_runtime_enabled | bool and enable_lumen_worker | bool else []) + ['--entrypoint', 'python', (lumen_controller_image_ref if lumen_runtime_enabled | bool and (lumen_runtime_config | default({})).get('drover') is not none else lumen_api_image_ref), '/precheck.py', 'material'] }}"
         stdin: "{{ lumen_precheck_input | to_json }}"
       vars:
         lumen_precheck_input:
           runtime_enabled: "{{ lumen_runtime_enabled | bool }}"
           runtime_config: "{{ lumen_runtime_config }}"
+          controller_enabled: "{{ enable_lumen_controller | bool }}"
+          controller_secrets_dir: "{{ lumen_controller_secrets_dir }}"
+          service_volumes:
+            lumen-api: "{{ lumen_services['lumen-api'].volumes }}"
+            lumen-worker: "{{ lumen_services['lumen-worker'].volumes }}"
+            lumen-controller: "{{ lumen_services['lumen-controller'].volumes }}"
           worker_enabled: "{{ enable_lumen_worker | bool }}"
           ca_expiry_margin_seconds: "{{ lumen_runtime_ca_expiry_margin_seconds }}"
           glance_image_evidence: "{{ lumen_runtime_glance_image_evidence }}"

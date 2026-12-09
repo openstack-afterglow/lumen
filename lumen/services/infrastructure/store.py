@@ -6,6 +6,7 @@ create is observed by identity; neither a lease takeover nor a timeout repeats i
 from __future__ import annotations
 
 import hashlib
+import logging
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 from typing import Literal
@@ -34,6 +35,8 @@ from lumen.services.infrastructure.providers import Observation
 _UNCLAIMED = "__unclaimed__"
 _HEARTBEAT_SECONDS = worker_routing.REGISTRATION_FRESH_SECONDS
 
+logger = logging.getLogger(__name__)
+
 
 class ResourceUnavailable(RuntimeError):
     def __init__(self, code: str) -> None:
@@ -56,13 +59,48 @@ def _factory():
     return factory
 
 
+def _managed_pool_names(config: RuntimeConfig) -> set[str]:
+    """Shared non-secret admission marker plus controller-only desired intents."""
+    names = set(getattr(config, "drover_managed_pools", ()))
+    drover = getattr(config, "drover", None)
+    if drover is not None:
+        names.update(intent.pool_name for intent in drover.clusters)
+    return names
+
+
+def managed_pool_pending(pool: ChatRuntimePool) -> bool:
+    """Allow controller work on disabled pools only under matching explicit intent.
+
+    The shared admission marker alone grants no create/lease authority. The
+    controller must also hold the desired Drover intent and exact pool digest.
+    This predicate is evaluated after the caller locks the SQL pool row.
+    """
+    config = get_settings().runtime_config
+    drover = getattr(config, "drover", None)
+    if pool.enabled or drover is None or pool.deployment_id != config.deployment_id:
+        return False
+    if not any(intent.pool_name == pool.name for intent in drover.clusters):
+        return False
+    definition = next((item for item in config.pools if item.name == pool.name), None)
+    return bool(
+        definition is not None and definition.enabled
+        and definition.role == pool.role == "sandbox"
+        and definition.backend == pool.backend == "kubernetes"
+        and definition.digest() == pool.profile_digest
+    )
+
+
 async def sync_pools(config: RuntimeConfig, *, leader_check: Callable[[], Awaitable[None]]) -> list[ChatRuntimePool]:
     """Leader-only config sync; preserve SQL leases and demand history.
+
+    Returned rows alone are publishable. A managed conversion with live resources
+    keeps a matching static identity for drain-only work, with admission disabled.
 
     Recheck after waiting for row locks and before commit. Redis publication is
     separately conditional on current leadership; Redis is not a SQL write fence.
     """
     rows = []
+    managed_names = _managed_pool_names(config)
     async with _factory()() as session, session.begin():
         await leader_check()
         existing = list((await session.execute(select(ChatRuntimePool).where(
@@ -72,14 +110,47 @@ async def sync_pools(config: RuntimeConfig, *, leader_check: Callable[[], Awaita
         by_name = {row.name: row for row in existing}
         for definition in config.pools:
             profile = config.profile(definition.cloud_profile_id) if definition.backend != "kubernetes" else None
-            cluster = (config.kubernetes_cluster(definition.profile.cluster_profile_id)
-                       if definition.backend == "kubernetes" else None)
+            cluster = None
+            if definition.backend == "kubernetes" and definition.name not in managed_names:
+                cluster = config.kubernetes_cluster(definition.profile.cluster_profile_id)
             guest = next((item for item in config.guest_profiles if item.id == definition.guest_profile_id), None)
             row = by_name.get(definition.name)
             if row is None:
                 row = ChatRuntimePool(id=str(uuid4()), deployment_id=config.deployment_id, name=definition.name)
                 session.add(row)
-            values = dict(role=definition.role, backend=definition.backend, enabled=definition.enabled,
+            if row in existing and definition.name in managed_names:
+                # Pool identity is also the recovery/cleanup route for existing
+                # sandboxes. A managed cutover must wait for proven deletion.
+                # The held pool lock already serializes inserts and absence proof.
+                remaining = await session.scalar(select(ChatRuntimeResource.id).where(
+                    ChatRuntimeResource.pool_id == row.id,
+                    ChatRuntimeResource.observed_state != "deleted",
+                ).limit(1))
+                if remaining is not None:
+                    if row.enabled:
+                        row.enabled = False
+                        row.desired_revision += 1
+                    try:
+                        retained = config.kubernetes_cluster(row.cluster_profile_id) if row.cluster_profile_id else None
+                    except KeyError:
+                        retained = None
+                    drainable = (
+                        row.role == definition.role == "sandbox"
+                        and row.backend == definition.backend == "kubernetes"
+                        and row.profile_digest == definition.digest()
+                        and definition.profile.cluster_profile_id == row.cluster_profile_id
+                        and retained is not None and retained.id == row.cluster_profile_id
+                        and retained.namespace == row.namespace
+                    )
+                    if drainable:
+                        rows.append(row)
+                    logger.warning(
+                        "managed pool cutover deferred pool=%s reason=%s", row.name,
+                        "resource_drain_required" if drainable else "static_profile_mismatch",
+                    )
+                    continue
+            values = dict(role=definition.role, backend=definition.backend,
+                          enabled=definition.enabled and definition.name not in managed_names,
                           cloud_profile_id=definition.cloud_profile_id,
                           project_id=profile.project_id if profile else None,
                           region_name=profile.region_name if profile else None,
@@ -109,16 +180,19 @@ async def sync_pools(config: RuntimeConfig, *, leader_check: Callable[[], Awaita
     return rows
 
 
-async def claim_pool_lease(pool_id: str, owner: str, lease_seconds: int) -> tuple[ChatRuntimePool, int] | None:
+async def claim_pool_lease(
+    pool_id: str, owner: str, lease_seconds: int, *, managed_pending: bool = False,
+) -> tuple[ChatRuntimePool, int] | None:
+    """Claim ordinary enabled pools, or explicitly authorized pending Drover work."""
     if not owner or owner == _UNCLAIMED:
         raise ValueError("invalid controller owner")
     if lease_seconds <= 0:
         raise ValueError("lease_seconds must be positive")
-    now = _now()
     async with _factory()() as session, session.begin():
         row = (await session.execute(select(ChatRuntimePool).where(
-            ChatRuntimePool.id == pool_id).with_for_update())).scalar_one_or_none()
-        if row is None or not row.enabled:
+            ChatRuntimePool.id == pool_id).with_for_update().execution_options(populate_existing=True))).scalar_one_or_none()
+        now = _now()
+        if row is None or (not managed_pool_pending(row) if managed_pending else not row.enabled):
             return None
         if row.reconcile_lease_expires_at and _utc(row.reconcile_lease_expires_at) > now and row.reconcile_lease_owner != owner:
             return None
@@ -180,6 +254,10 @@ async def _insert_resource(session: AsyncSession, pool: ChatRuntimePool, *, role
                            image_ref: str, policy_digest: str, deadline: datetime | None,
                            run_id: str | None = None, logical_project_id: str | None = None,
                            logical_user_id: str | None = None) -> ChatRuntimeResource:
+    if role == "sandbox" and (
+        not pool.enabled or pool.name in _managed_pool_names(get_settings().runtime_config)
+    ):
+        raise ResourceUnavailable("sandbox_pool_unavailable")
     resource = ChatRuntimeResource(id=str(uuid4()), pool_id=pool.id, generation=1, role=role, backend=pool.backend,
                                    logical_project_id=logical_project_id, logical_user_id=logical_user_id,
                                    run_id=run_id, desired_state="requested", observed_state="requested",
@@ -529,8 +607,10 @@ async def assign_sandbox(session: AsyncSession, *, run: ChatRun, config: Runtime
     for definition in pools:
         pool = (await session.execute(select(ChatRuntimePool).where(
             ChatRuntimePool.deployment_id == config.deployment_id,
-            ChatRuntimePool.name == definition.name).with_for_update())).scalar_one_or_none()
-        if not pool or not pool.enabled or pool.role != "sandbox":
+            ChatRuntimePool.name == definition.name).with_for_update()
+            .execution_options(populate_existing=True))).scalar_one_or_none()
+        if (not pool or not pool.enabled or pool.role != "sandbox"
+                or pool.name in _managed_pool_names(config)):
             continue
         def_backend = getattr(definition, "backend", None)
         if def_backend and pool.backend != def_backend:

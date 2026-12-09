@@ -1333,3 +1333,299 @@ def test_manifest_copy_cannot_hide_controller_private_key_bytes(kubernetes_deplo
     d.pool["profile"]["tool_manifest_sha256"] = hashlib.sha256(manifest).hexdigest()
     with pytest.raises(precheck.PrecheckFailure, match="runtime_worker_mount_material"):
         _validate_worker_only(d)
+
+
+def _drover_settings():
+    return {
+        "endpoint": "https://drover.test/v1",
+        "auth_url": "https://keystone.test/v3",
+        "user_id": "lumen-service-user",
+        "project_id": "lumen-service-project",
+        "password": {"file": "/etc/lumen/controller/drover/password"},
+        "ca_file": "/etc/lumen/controller/drover/ca.pem",
+        "clusters": [{
+            "pool_name": "mcp", "generation": 1, "name": "lumen-mcp-1",
+            "network_id": "sandbox-network", "template_id": "sandbox-template",
+            "agent_flavor_id": "sandbox-flavor", "agent_count": 1, "master_count": 1,
+            "os_type": "ubuntu", "allowed_cidrs": ["192.168.50.10/32"],
+            "stampede_enabled": False,
+        }],
+    }
+
+
+@pytest.fixture
+def drover_deployment(kubernetes_deployment, tmp_path):
+    d = kubernetes_deployment
+    settings = _drover_settings()
+    d.runtime["drover"] = settings
+    d.payload.update(controller_enabled=True, controller_secrets_dir="/srv/controller-secrets",
+        service_volumes={
+            "lumen-api": ["/srv/lumen.conf:/etc/lumen/lumen.conf:ro"],
+            "lumen-worker": ["/srv/worker:/etc/lumen/controller:ro"],
+            "lumen-controller": ["/srv/controller-secrets:/etc/lumen/controller:ro"],
+        })
+    for name, data in (("password", b"test-only-drover-password"), ("ca.pem", _certificate())):
+        path = tmp_path / f"drover-{name}"
+        path.write_bytes(data)
+        path.chmod(0o600)
+        d.mounted[f"/etc/lumen/controller/drover/{name}"] = path
+    d.reader = _mounted_reader(d.mounted)
+    return d
+
+
+def test_drover_identity_is_optional_private_and_controller_scoped(drover_deployment):
+    d = drover_deployment
+    config, files = precheck.validate_config(d.payload)
+    assert config.drover.user_id == "lumen-service-user"
+    assert config.drover.project_id == "lumen-service-project"
+    assert config.drover.request_timeout_seconds == 30
+    assert "drover" not in config.public_view()
+    assert {entry["kind"] for entry in files if entry["kind"].startswith("drover_")} == {
+        "drover_password", "drover_ca",
+    }
+    _validate_kubernetes(d)
+    d.runtime.pop("drover")
+    assert precheck.validate_config(d.payload)[0].drover is None
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("endpoint", "http://drover.test"),
+    ("endpoint", "https://user:password@drover.test/v1"),
+    ("endpoint", "https://drover.test/v1/clusters"),
+    ("endpoint", "https://drover.test:0/v1"),
+    ("auth_url", "https://keystone.test/v2"),
+    ("auth_url", "https://keystone.test/v3?project=other"),
+    ("user_id", ""),
+    ("project_id", "project\nother"),
+    ("password", {"env": "DROVER_PASSWORD"}),
+    ("password", {"file": "/etc/lumen/controller/drover/../password"}),
+    ("password", {"file": "/etc/lumen/worker/password"}),
+    ("password", {"file": "/etc/lumen/controller/drover/"}),
+    ("ca_file", "/etc/lumen/controller/drover/./ca.pem"),
+    ("ca_file", "/etc/lumen/controller/drover/password"),
+    ("request_timeout_seconds", 0),
+    ("request_timeout_seconds", True),
+    ("username", "admin"),
+    ("clusters", []),
+])
+def test_drover_rejects_unsafe_or_implicit_identity_config(drover_deployment, field, value):
+    d = drover_deployment
+    d.runtime["drover"][field] = value
+    with pytest.raises(precheck.PrecheckFailure, match="runtime_drover_config"):
+        precheck.validate_config(d.payload)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("pool_name", "absent"), ("generation", 0), ("agent_count", 11),
+    ("master_count", 2), ("network_id", ""), ("template_id", ""),
+    ("agent_flavor_id", ""), ("allowed_cidrs", []),
+    ("allowed_cidrs", ["192.168.50.11/24"]), ("key_name", "../admin-key"),
+    ("stampede_enabled", "false"),
+])
+def test_drover_rejects_unsafe_cluster_intent(drover_deployment, field, value):
+    d = drover_deployment
+    d.runtime["drover"]["clusters"][0][field] = value
+    with pytest.raises(precheck.PrecheckFailure, match="runtime_drover_config"):
+        precheck.validate_config(d.payload)
+
+
+def test_drover_requires_every_desired_cluster_setting():
+    from lumen.services.infrastructure.config import DroverConfig
+
+    values = _drover_settings()
+    for field in set(values["clusters"][0]) - {"template_id", "key_name"}:
+        incomplete = json.loads(json.dumps(values))
+        incomplete["clusters"][0].pop(field)
+        with pytest.raises(ValueError):
+            DroverConfig.model_validate_json(json.dumps(incomplete), strict=True)
+
+
+@pytest.mark.parametrize("field", ["bearer_token", "qualification_file", "ca_file"])
+def test_drover_subtree_cannot_be_referenced_as_other_cluster_material(drover_deployment, field):
+    d = drover_deployment
+    path = "/etc/lumen/controller/kubernetes/../drover/password"
+    d.runtime["kubernetes_clusters"][0][field] = {"file": path} if field == "bearer_token" else path
+    with pytest.raises(precheck.PrecheckFailure, match="runtime_drover_config"):
+        precheck.validate_config(d.payload)
+
+
+@pytest.mark.parametrize("service,volume", [
+    ("lumen-api", "/srv/controller-secrets:/etc/secret:ro"),
+    ("lumen-worker", "/srv/controller-secrets/drover/password:/tmp/password:ro"),
+    ("lumen-worker", "/srv:/etc/all-config:ro"),
+    ("lumen-api", "/srv/controller-lumen.conf:/etc/lumen/lumen.conf:ro"),
+    ("lumen-controller", "/srv/controller-secrets:/etc/lumen/controller:rw"),
+])
+def test_drover_rejects_shared_or_writable_secret_mounts(drover_deployment, service, volume):
+    d = drover_deployment
+    d.payload["service_volumes"][service].append(volume)
+    with pytest.raises(precheck.PrecheckFailure, match="runtime_drover_mount"):
+        precheck.validate_config(d.payload)
+
+
+def test_drover_rejects_disabled_controller_or_runtime(drover_deployment):
+    d = drover_deployment
+    d.payload["controller_enabled"] = False
+    with pytest.raises(precheck.PrecheckFailure, match="runtime_drover_controller"):
+        precheck.validate_config(d.payload)
+    d.payload["runtime_enabled"] = False
+    with pytest.raises(precheck.PrecheckFailure, match="runtime_drover_disabled"):
+        precheck.validate_config(d.payload)
+
+
+@pytest.mark.parametrize("metadata", [
+    {"uid": 1000}, {"gid": 1000}, {"mode": "0640"}, {"mode": "0644"},
+    {"islnk": True}, {"isreg": False},
+])
+@pytest.mark.parametrize("field", ["password", "ca_file"])
+def test_drover_requires_protected_root_owned_material(drover_deployment, field, metadata):
+    d = drover_deployment
+    settings = d.runtime["drover"]
+    path = settings["password"]["file"] if field == "password" else settings["ca_file"]
+    reader = _mounted_reader(d.mounted, {path: metadata})
+    with pytest.raises(precheck.PrecheckFailure, match="runtime_drover_material"):
+        _validate_kubernetes(d, controller_reader=reader)
+
+
+@pytest.mark.parametrize("password", [b"", b" " * 10, b"p" * 8193, b"a\x00b", b"a\nb", b"\xff"])
+def test_drover_rejects_empty_unbounded_or_invalid_password(drover_deployment, password):
+    d = drover_deployment
+    d.mounted[d.runtime["drover"]["password"]["file"]].write_bytes(password)
+    with pytest.raises(precheck.PrecheckFailure, match="runtime_drover_material"):
+        _validate_kubernetes(d)
+
+
+def test_drover_rejects_expired_ca(drover_deployment):
+    d = drover_deployment
+    d.mounted[d.runtime["drover"]["ca_file"]].write_bytes(_certificate(expires=NOW - timedelta(seconds=1)))
+    with pytest.raises(precheck.PrecheckFailure, match="runtime_drover_material"):
+        _validate_kubernetes(d)
+
+
+def test_drover_master_count_rejects_boolean():
+    from lumen.services.infrastructure.config import DroverConfig
+
+    values = _drover_settings()
+    values["clusters"][0]["master_count"] = True
+    with pytest.raises(ValueError):
+        DroverConfig.model_validate_json(json.dumps(values), strict=True)
+
+
+def test_drover_precheck_runs_only_controller_image():
+    from jinja2.nativetypes import NativeEnvironment
+
+    block = next(task for task in _tasks("precheck.yml")
+                 if task.get("name") == "Precheck | Validate typed runtime and deployment prerequisites")
+    command = next(task for task in block["block"] if "ansible.builtin.command" in task)
+    environment = NativeEnvironment()
+    environment.filters["bool"] = bool
+    argv = environment.from_string(command["ansible.builtin.command"]["argv"]).render(
+        lumen_runtime_enabled=True, enable_lumen_worker=False,
+        lumen_runtime_config={"drover": _drover_settings()},
+        lumen_controller_secrets_dir="/srv/controller-only",
+        lumen_precheck_script={"path": "/tmp/validator.py"},
+        lumen_controller_image_ref="registry.test/lumen-controller@sha256:" + DIGEST,
+        lumen_api_image_ref="registry.test/lumen-api@sha256:" + DIGEST,
+    )
+    assert argv[-3] == "registry.test/lumen-controller@sha256:" + DIGEST
+    assert all("lumen-api@" not in value for value in argv)
+
+
+@pytest.mark.parametrize("fault", [None, "mode", "owner", "group", "symlink"])
+def test_drover_material_checks_actual_ancestor_directories(tmp_path, monkeypatch, fault):
+    root = tmp_path / "controller"
+    root.mkdir(mode=0o750)
+    directory = root / "drover"
+    if fault == "symlink":
+        actual = root / "actual"
+        actual.mkdir(mode=0o700)
+        directory.symlink_to(actual, target_is_directory=True)
+    else:
+        directory.mkdir(mode=0o755 if fault == "mode" else 0o700)
+    password = directory / "password"
+    password.write_bytes(b"test-only-password")
+    password.chmod(0o600)
+    original_lstat = Path.lstat
+
+    def root_owned_lstat(path, *args, **kwargs):
+        metadata = original_lstat(path, *args, **kwargs)
+        return SimpleNamespace(
+            st_mode=metadata.st_mode,
+            st_uid=1000 if path == directory and fault == "owner" else 0,
+            st_gid=1000 if path == directory and fault == "group" else 0,
+        )
+
+    monkeypatch.setattr(Path, "lstat", root_owned_lstat)
+    if fault is None:
+        assert precheck._read_material(str(password), mount_root=str(root))[0] == b"test-only-password"
+    else:
+        with pytest.raises(OSError, match="protected root-owned ancestor directories"):
+            precheck._read_material(str(password), mount_root=str(root))
+
+
+def test_drover_optional_ssh_key_is_explicit_not_inferred():
+    from lumen.services.infrastructure.config import DroverConfig
+
+    settings = _drover_settings()
+    assert DroverConfig.model_validate_json(json.dumps(settings), strict=True).clusters[0].key_name is None
+    settings["clusters"][0]["key_name"] = "lumen-sandbox-operator"
+    config = DroverConfig.model_validate_json(json.dumps(settings), strict=True)
+    assert config.clusters[0].key_name == "lumen-sandbox-operator"
+
+
+def test_pending_drover_pool_requires_no_fabricated_static_cluster(drover_deployment):
+    d = drover_deployment
+    d.runtime["kubernetes_clusters"] = []
+    config, files = precheck.validate_config(d.payload)
+    assert config.drover.clusters[0].pool_name == "mcp"
+    assert config.kubernetes_clusters == ()
+    assert {entry["kind"] for entry in files if entry["kind"].startswith("kubernetes_")} == {
+        "kubernetes_manifest",
+    }
+    _validate_kubernetes(d)
+
+
+def test_shared_drover_marker_allows_pending_config_without_identity(drover_deployment):
+    from lumen.services.infrastructure.config import RuntimeConfig
+
+    runtime = json.loads(json.dumps(drover_deployment.runtime))
+    runtime.pop("drover")
+    runtime["drover_managed_pools"] = ["mcp"]
+    runtime["kubernetes_clusters"] = []
+    config = RuntimeConfig.model_validate_json(json.dumps(runtime), strict=True)
+    assert config.drover is None
+    assert config.drover_managed_pools == ("mcp",)
+    assert config.kubernetes_clusters == ()
+    # The marker is not activation evidence; journal/controller tests cover the
+    # mandatory disabled state until a qualified generation is activated.
+    runtime.pop("drover_managed_pools")
+    with pytest.raises(ValueError, match="unknown Kubernetes cluster profile"):
+        RuntimeConfig.model_validate_json(json.dumps(runtime), strict=True)
+
+
+@pytest.mark.parametrize("marker", [["absent"], ["mcp", "mcp"], ["mcp", "other"]])
+def test_drover_rejects_unbound_duplicate_or_mismatched_marker(drover_deployment, marker):
+    d = drover_deployment
+    d.runtime["drover_managed_pools"] = marker
+    with pytest.raises(precheck.PrecheckFailure, match="runtime_drover_config"):
+        precheck.validate_config(d.payload)
+
+
+def test_drover_pending_exception_never_covers_unmanaged_pool(drover_deployment):
+    from lumen.services.infrastructure.config import RuntimeConfig
+
+    runtime = json.loads(json.dumps(drover_deployment.runtime))
+    runtime["kubernetes_clusters"] = []
+    unmanaged = {**runtime["pools"][0], "name": "unmanaged"}
+    runtime["pools"].append(unmanaged)
+    with pytest.raises(ValueError, match="pool unmanaged references unknown Kubernetes cluster profile"):
+        RuntimeConfig.model_validate_json(json.dumps(runtime), strict=True)
+
+
+def test_kolla_rejects_operator_marker_without_controller_intent(drover_deployment):
+    d = drover_deployment
+    d.runtime.pop("drover")
+    d.runtime["drover_managed_pools"] = ["mcp"]
+    d.runtime["kubernetes_clusters"] = []
+    with pytest.raises(precheck.PrecheckFailure, match="runtime_drover_config"):
+        precheck.validate_config(d.payload)

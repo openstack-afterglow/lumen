@@ -30,6 +30,12 @@ from lumen.services.durable_runs import lifecycle
 from lumen.services.infrastructure import bootstrap, store
 from lumen.services.infrastructure._coordination import HEARTBEAT_SECONDS, PoolCoordinator
 from lumen.services.infrastructure.config import PoolConfig, RuntimeConfig
+from lumen.services.infrastructure.drover_controller import (
+    DroverLifecycle,
+    build_static_drain_provider,
+    static_drain_cluster,
+)
+from lumen.services.infrastructure.generation_journal import GenerationJournalError
 from lumen.services.infrastructure.guest_api import api_load
 from lumen.services.infrastructure.identity import accepted_fingerprints
 from lumen.services.infrastructure.ingress import IngressCreateDeferred, IngressProvider
@@ -54,9 +60,13 @@ _POOL = contextvars.ContextVar("runtime_pool_target", default=None)
 
 
 class ResourceController:
-    def __init__(self, config: RuntimeConfig, providers: dict, *, owner: str):
+    def __init__(self, config: RuntimeConfig, providers: dict, *, owner: str,
+                 drover: DroverLifecycle | None = None):
         self.config = config
         self.providers = providers
+        self.drover = drover
+        self._managed_pools = set(drover.intents) if drover is not None else set()
+        self._managed_drain_preflight: set[str] = set()
         self.ingresses = {
             pool.name: IngressProvider(providers[pool.name].connection, pool.ingress)
             for pool in config.pools
@@ -65,7 +75,8 @@ class ResourceController:
         self.owner = owner
         self.executor = ThreadPoolExecutor(max_workers=min(config.max_parallel_cloud_operations, 4))
         self.limiter = asyncio.Semaphore(min(config.max_parallel_cloud_operations, 4))
-        needs_probe = any(pool.enabled and pool.role in {"api", "sandbox"} for pool in config.pools)
+        needs_probe = any(pool.enabled and pool.name in providers and pool.role in {"api", "sandbox"}
+                          for pool in config.pools)
         self.transport = InternalTransport(config) if needs_probe else None
         self._pool_ids: dict[str, str] = {}
         self._stopping = asyncio.Event()
@@ -108,7 +119,7 @@ class ResourceController:
                     raise store.ResourceUnavailable("drain_pending")
             return await self._renewed_effect(lease, function, *args)
 
-    async def _renewed_effect(self, lease, function, *args):
+    async def _renewed_effect(self, lease, function, *args, asynchronous: bool = False):
         await self._check_assignment()
         # The row lock orders takeover after this write. Renew the locked row while
         # SDK polling settles; the transaction publishes the final lease deadline.
@@ -122,10 +133,36 @@ class ResourceController:
                     pass
         renewal = asyncio.create_task(renew_locked())
         try:
+            if asynchronous:
+                return await self._settled_async(function(*args))
             return await self._settled(function, *args)
         finally:
             done.set()
             await renewal
+
+    async def _fenced_environment(self, pool, fence: int, function):
+        """Order a Drover create with SQL takeover, while draining async HTTP work."""
+        factory = get_session_factory()
+        failure = None
+        async with self.limiter, factory() as session, session.begin():
+            row = await session.scalar(select(ChatRuntimePool).where(
+                ChatRuntimePool.id == pool.id,
+            ).with_for_update().execution_options(populate_existing=True))
+            if (not store._owns(row, self.owner, fence) or row.name not in self._managed_pools
+                    or row.deployment_id != self.config.deployment_id
+                    or row.profile_digest != self.config.pool(row.name).digest()
+                    or row.role != "sandbox" or row.backend != "kubernetes" or row.enabled):
+                raise PoolLeaseLost()
+            await self._check_assignment(row.name)
+            try:
+                result = await self._renewed_effect(row, function, asynchronous=True)
+            except Exception as exc:
+                # External failure does not undo the independent Drover request.
+                # Commit the renewed lease before recording its outcome.
+                failure = exc
+        if failure is not None:
+            raise failure
+        return result
 
     async def _claimed_effect(self, resource, fence: int, action: str, function, *args):
         """Release only claims whose SDK callable never started; quarantine every started effect."""
@@ -195,7 +232,8 @@ class ResourceController:
             definitions = {pool.name: pool for pool in self.config.pools if pool.enabled}
             await self._coordinator.publish_registry({
                 row.name: {"id": row.id, "digest": definitions[row.name].digest()}
-                for row in rows if row.enabled and row.name in definitions
+                for row in rows if row.name in definitions
+                and (row.enabled or row.name in self._managed_pools)
             })
         except PoolLeaseLost:
             logger.info("pool registry leadership lost")
@@ -237,7 +275,7 @@ class ResourceController:
         if self._coordinator is None:
             self._coordinator = PoolCoordinator(self.config.deployment_id, self.owner, {
                 pool.name: pool.digest() for pool in self.config.pools
-                if pool.enabled and pool.name in self.providers
+                if pool.enabled and (pool.name in self.providers or pool.name in self._managed_pools)
             })
         snapshot = await self._coordinator.heartbeat()
         now = asyncio.get_running_loop().time()
@@ -266,7 +304,10 @@ class ResourceController:
         try:
             await self._check_assignment(definition.name)
             pool_id = self._pool_ids[definition.name]
-            claim = await store.claim_pool_lease(pool_id, self.owner, 30)
+            if definition.name in self._managed_pools:
+                claim = await store.claim_pool_lease(pool_id, self.owner, 30, managed_pending=True)
+            else:
+                claim = await store.claim_pool_lease(pool_id, self.owner, 30)
         except PoolLeaseLost:
             return
         except Exception:
@@ -336,6 +377,50 @@ class ResourceController:
         return ResourceRef(resource.id, resource.generation, resource.provider_id, definition.name)
 
     async def reconcile_pool(self, pool: ChatRuntimePool, fence: int, definition: PoolConfig) -> None:
+        if definition.name in self._managed_pools:
+            resources = await self._resources(pool.id)
+            if resources or pool.cluster_profile_id is not None or pool.namespace is not None:
+                await self._reconcile_managed_drain(pool, fence, definition)
+                return
+            try:
+                reason = await self.drover.reconcile(self, pool, fence, definition)
+            except GenerationJournalError as exc:
+                if exc.code == "pool_lease_lost":
+                    raise PoolLeaseLost() from exc
+                reason = exc.code
+            await store.write_projection(
+                pool.id, self.owner, fence, desired=0, ready=0, provisioning=0,
+                draining=0, queued=0, oldest=None, reason=reason, high_samples=0, low_since=None,
+            )
+            return
+        await self._reconcile_pool_resources(pool, fence, definition)
+
+    async def _reconcile_managed_drain(self, pool: ChatRuntimePool, fence: int,
+                                      definition: PoolConfig) -> None:
+        """Keep the old qualified cleanup route until every existing resource is absent."""
+        static_drain_cluster(self.config, pool, definition)
+        if definition.name not in self.providers:
+            self.providers[definition.name] = await self._cloud(
+                build_static_drain_provider, self.config, pool, definition,
+            )
+        if definition.name not in self._managed_drain_preflight:
+            await self._cloud(self.providers[definition.name].preflight, definition)
+            self._managed_drain_preflight.add(definition.name)
+        if self.transport is None and self.config.tls is not None:
+            self.transport = InternalTransport(self.config)
+        # Ordinary sandbox reconciliation continues already-admitted runs, observes
+        # unknown creates and honors their durable terminal deletion intents.
+        # Disabled SQL/config markers prohibit any new admission during this drain.
+        await self._reconcile_pool_resources(pool, fence, definition)
+        remaining = await self._resources(pool.id)
+        await store.write_projection(
+            pool.id, self.owner, fence, desired=0, ready=0, provisioning=0,
+            draining=len(remaining), queued=0, oldest=None, reason="drover_static_draining",
+            high_samples=0, low_since=None,
+        )
+
+    async def _reconcile_pool_resources(self, pool: ChatRuntimePool, fence: int,
+                                        definition: PoolConfig) -> None:
         provider = self.providers[definition.name]
         resources = await self._resources(pool.id)
         # Listed ownership is the only evidence for an unknown create; absence in an
@@ -576,6 +661,20 @@ class ResourceController:
         cancellation would let the write land after a lease takeover.
         """
         future = asyncio.get_running_loop().run_in_executor(self.executor, lambda: function(*args))
+        try:
+            return await asyncio.shield(future)
+        except asyncio.CancelledError:
+            while not future.done():
+                with contextlib.suppress(asyncio.CancelledError):
+                    await asyncio.wait({future})
+            if not future.cancelled():
+                future.exception()
+            raise
+
+    @staticmethod
+    async def _settled_async(awaitable):
+        """Drain HTTP I/O and journal writes before propagating caller cancellation."""
+        future = asyncio.ensure_future(awaitable)
         try:
             return await asyncio.shield(future)
         except asyncio.CancelledError:

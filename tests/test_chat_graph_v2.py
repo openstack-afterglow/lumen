@@ -1380,6 +1380,7 @@ async def test_v2_on_demand_mcp_is_restored_before_approval_resume(monkeypatch, 
         assert tool_messages[-1]["content"] == "clicked"
 
 
+@pytest.mark.parametrize("managed_pending", [False, True])
 @pytest.mark.parametrize(("tools_enabled", "backend", "process_allowed", "lease", "expected"), [
     (False, None, True, ("worker#1", 1), set()),
     (False, "kubernetes", True, ("worker#1", 1), set()),
@@ -1391,7 +1392,7 @@ async def test_v2_on_demand_mcp_is_restored_before_approval_resume(monkeypatch, 
     (True, "nova", True, None, {"list_available_tools"}),
 ])
 async def test_v2_sandbox_tools_require_policy_and_compatible_assignment(
-    monkeypatch, tools_enabled, backend, process_allowed, lease, expected,
+    monkeypatch, tools_enabled, backend, process_allowed, lease, expected, managed_pending,
 ):
     from types import SimpleNamespace
     from unittest.mock import AsyncMock, Mock
@@ -1424,7 +1425,10 @@ async def test_v2_sandbox_tools_require_policy_and_compatible_assignment(
     monkeypatch.setattr(graph.bindings, "v2_builtin_tool_bindings", AsyncMock(return_value={}))
     monkeypatch.setattr(graph.bindings, "_load_custom", AsyncMock(return_value=[]))
     monkeypatch.setattr(graph.bindings, "_load_mcp", AsyncMock(return_value=[]))
-    monkeypatch.setattr("lumen.config.get_settings", lambda: SimpleNamespace(runtime_config=SimpleNamespace(pools=(pool,))))
+    runtime = SimpleNamespace(
+        pools=(pool,), drover_managed_pools=("browser",) if managed_pending else (), drover=None,
+    )
+    monkeypatch.setattr("lumen.config.get_settings", lambda: SimpleNamespace(runtime_config=runtime))
     monkeypatch.setattr(tool_manifest, "load_tool_manifest", manifest)
     monkeypatch.setattr(sandbox_binding, "assigned_sandbox", assigned)
     monkeypatch.setattr(sandbox_binding, "kubernetes_mcp_binding", lambda *_args, **_kwargs: ToolBinding(
@@ -1440,8 +1444,12 @@ async def test_v2_sandbox_tools_require_policy_and_compatible_assignment(
         allowed_direct_effects=("process",) if process_allowed else ("read",),
     )]
 
+    if managed_pending:
+        expected = expected - {"browser_click"}
     assert observed_tools == [expected]
     assert any(event.get("type") == "token" for event in events)
+    if managed_pending:
+        manifest.assert_not_called()
     if not tools_enabled or lease is None:
         manifest.assert_not_called()
         assigned.assert_not_awaited()

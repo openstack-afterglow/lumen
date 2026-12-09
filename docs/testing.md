@@ -1,5 +1,9 @@
 # 테스트
 
+## Drover-managed sandbox creation (2026-11-13, synthetic only)
+
+Local `uv run --no-sync lumen-test contract -q` passed 7141 service and 143 SDK tests. The full isolated MariaDB/Redis integration gate passed 570 with 1 skipped before the final static-pool drain change; after that change the focused controller/store integration passed 134, including actual controller reconciliation and provider-confirmed absence before Drover submission. Earlier focused journal/controller/store/snapshot integration passed 154. The locally built arm64 Compose system gate passed 38 before the final drain change. Synthetic Drover and Kubernetes fixtures do not prove a real cluster, credential qualification, token renewal, sandbox activation, production deployment or failover.
+
 ## Retry and cloud-tool failure regression (2026-11-13)
 
 `test-passed`: `uv run --no-sync pytest -q tests/test_chat_completions.py tests/test_chat_run_protocol.py tests/test_cloud_tool_discovery.py` passed 220 tests; `uv run --no-sync lumen-test integration -k 'text_admission_concurrency'` passed 28 against isolated MariaDB/Redis, including retry path selection, fencing, idempotency and snapshot-isolation modes. Targeted Ruff passed. The managed cloud-tool regression covers failed port-list results through graph and journal boundaries, not a real Keystone grant. Grant reissuance and real cloud execution remain unverified.

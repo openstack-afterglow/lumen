@@ -1745,8 +1745,13 @@ async def stream(
             from lumen.config import get_settings
             from lumen.services.infrastructure.tool_manifest import ToolManifestError, load_tool_manifest
 
-            for pool in get_settings().runtime_config.pools:
-                if pool.enabled and pool.role == "sandbox" and pool.backend == "kubernetes":
+            runtime_config = get_settings().runtime_config
+            managed_pools = set(runtime_config.drover_managed_pools)
+            if runtime_config.drover is not None:
+                managed_pools.update(intent.pool_name for intent in runtime_config.drover.clusters)
+            for pool in runtime_config.pools:
+                if (pool.enabled and pool.role == "sandbox" and pool.backend == "kubernetes"
+                        and pool.name not in managed_pools):
                     profiles = load_tool_manifest(pool.profile.tool_manifest_file, pool.profile.tool_manifest_sha256)
                     for profile in profiles:
                         for definition in profile.tools:

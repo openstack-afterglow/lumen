@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Add controller-only Drover cluster creation and operation recovery with a fenced durable generation journal (migration 032). The project-scoped password and CA remain controller-only; pending pools cannot accept sandbox work.
+- Drover success does not activate sandboxes: a compatible scoped kubeconfig and trusted runtime/CNI qualification contract remain unavailable. No live Drover or production acceptance is claimed. Before converting a static pool, drain existing resources under the previous configuration.
+
 ## 0.6.15 — 2026-11-13 (published and deployed)
 
 - Fix retry and regeneration after an intermediate assistant turn: admission fences the current branch and atomically reselects the original user-message path before creating the run. Prior branches remain available.

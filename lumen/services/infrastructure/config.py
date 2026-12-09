@@ -10,11 +10,12 @@ from __future__ import annotations
 import hashlib
 import ipaddress
 import json
+import posixpath
 import re
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationInfo, field_validator, model_validator
 
 Role = Literal["api", "worker", "sandbox"]
 WorkloadClass = Literal["online_text", "online_media", "batch"]
@@ -37,6 +38,85 @@ class SecretRef(_Frozen):
             raise ValueError("secret reference needs exactly one of env or file")
         return self
 
+
+
+class ControllerSecretRef(_Frozen):
+    """Dedicated Drover password file, never an environment or guest reference."""
+
+    file: str = Field(pattern=r"^/etc/lumen/controller/drover/[A-Za-z0-9_./-]+$", max_length=1024)
+
+    @model_validator(mode="after")
+    def protected_path(self) -> ControllerSecretRef:
+        if any(part in {"", ".", ".."} for part in self.file.removeprefix(
+                "/etc/lumen/controller/drover/").split("/")):
+            raise ValueError("Drover password requires a canonical controller-only file")
+        return self
+
+
+class DroverClusterIntent(_Frozen):
+    """Explicit upstream cluster settings; Drover authorizes optional SSH access."""
+
+    pool_name: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")
+    generation: int = Field(ge=1, le=2147483647)
+    name: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$")
+    network_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,189}$")
+    template_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,189}$")
+    agent_flavor_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,189}$")
+    # Drover requires access:admin for a non-null key_name; Lumen never grants it.
+    key_name: str | None = Field(default=None, pattern=r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,254}$")
+    agent_count: int = Field(ge=0, le=10)
+    master_count: Literal[1, 3]
+    os_type: Literal["ubuntu", "fcos"]
+    allowed_cidrs: tuple[str, ...] = Field(min_length=1, max_length=20)
+    stampede_enabled: bool
+
+    @field_validator("master_count", mode="before")
+    @classmethod
+    def strict_master_count(cls, value: Any) -> Any:
+        if type(value) is not int:
+            raise ValueError("Drover master_count must be an integer")
+        return value
+
+    @model_validator(mode="after")
+    def explicit_network(self) -> DroverClusterIntent:
+        _cidrs(self.allowed_cidrs)
+        if len(set(self.allowed_cidrs)) != len(self.allowed_cidrs):
+            raise ValueError("Drover allowed_cidrs must be unique")
+        return self
+
+
+class DroverConfig(_Frozen):
+    """Controller-only project-scoped service identity and desired clusters."""
+
+    endpoint: str = Field(max_length=2048)
+    auth_url: str = Field(max_length=2048)
+    user_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,189}$")
+    project_id: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,189}$")
+    password: ControllerSecretRef
+    ca_file: str = Field(pattern=r"^/etc/lumen/controller/drover/[A-Za-z0-9_./-]+$", max_length=1024)
+    request_timeout_seconds: int = Field(default=30, ge=1, le=300)
+    clusters: tuple[DroverClusterIntent, ...] = Field(min_length=1, max_length=64)
+
+    @model_validator(mode="after")
+    def scoped_identity(self) -> DroverConfig:
+        for value, paths in ((self.endpoint, {"", "/", "/v1", "/v1/"}),
+                             (self.auth_url, {"/v3", "/v3/"})):
+            url = urlsplit(value)
+            if (url.scheme != "https" or not url.hostname or url.username or url.password
+                    or url.path not in paths or url.query or url.fragment
+                    or any(char.isspace() for char in value)
+                    or (url.port is not None and not 1 <= url.port <= 65535)):
+                raise ValueError("Drover endpoints require explicit clean HTTPS URLs")
+        if any(part in {"", ".", ".."} for part in self.ca_file.removeprefix(
+                "/etc/lumen/controller/drover/").split("/")):
+            raise ValueError("Drover CA requires a canonical controller-only file")
+        if self.password.file == self.ca_file:
+            raise ValueError("Drover password and CA must use separate files")
+        if len({intent.pool_name for intent in self.clusters}) != len(self.clusters):
+            raise ValueError("Drover requires one desired generation per pool")
+        if len({intent.name for intent in self.clusters}) != len(self.clusters):
+            raise ValueError("Drover cluster names must be unique")
+        return self
 
 class RenewalPolicy(_Frozen):
     """Trusted leaf rotation; resource lifetime is a separate drain trigger."""
@@ -418,6 +498,11 @@ class RuntimeConfig(_Frozen):
     max_parallel_cloud_operations: int = Field(default=4, ge=1, le=32)
     cloud_profiles: tuple[CloudProfile, ...] = ()
     kubernetes_clusters: tuple[KubernetesClusterProfile, ...] = ()
+    drover: DroverConfig | None = None
+    # Startup/routing marker only. Managed pools remain journal-disabled until
+    # the controller verifies and activates a qualified generation.
+    drover_managed_pools: tuple[Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,63}$")], ...] = Field(
+        default=(), max_length=64)
     pools: tuple[PoolConfig, ...] = ()
     project_quota_defaults: ProjectQuotaDefaults = Field(default_factory=ProjectQuotaDefaults)
     renewal: RenewalPolicy = Field(default_factory=RenewalPolicy)
@@ -449,6 +534,36 @@ class RuntimeConfig(_Frozen):
         guests = {profile.id: profile for profile in self.guest_profiles}
         if len(guests) != len(self.guest_profiles):
             raise ValueError("duplicate guest profile id")
+        managed = set(self.drover_managed_pools)
+        if len(managed) != len(self.drover_managed_pools):
+            raise ValueError("Drover managed pool markers must be unique")
+        if self.drover is not None:
+            intended = {intent.pool_name for intent in self.drover.clusters}
+            if managed and managed != intended:
+                raise ValueError("Drover managed pool markers must exactly match controller intents")
+            managed |= intended
+        for name in managed:
+            pool = next((pool for pool in self.pools if pool.name == name), None)
+            if pool is None or pool.role != "sandbox" or pool.backend != "kubernetes":
+                raise ValueError("Drover managed pools require a Kubernetes sandbox pool")
+        if self.drover is not None:
+            references = [profile.application_credential_secret.file for profile in self.cloud_profiles]
+            references.extend(secret.file for guest in self.guest_profiles for secret in guest.secrets.values())
+            references.extend(guest.config_file for guest in self.guest_profiles)
+            references.extend(profile.bearer_token.file for profile in self.kubernetes_clusters)
+            references.extend(path for profile in self.kubernetes_clusters
+                              for path in (profile.ca_file, profile.qualification_file))
+            references.extend(pool.profile.tool_manifest_file for pool in self.pools
+                              if isinstance(pool.profile, KubernetesProfile))
+            if self.tls is not None:
+                references.extend(self.tls.model_dump().values())
+            if self.dispatch_key is not None:
+                references.append(self.dispatch_key.file)
+            if any(path is not None and (
+                    posixpath.normpath(path) == "/etc/lumen/controller/drover"
+                    or posixpath.normpath(path).startswith("/etc/lumen/controller/drover/"))
+                   for path in references):
+                raise ValueError("Drover material cannot alias other runtime or guest material")
         for pool in self.pools:
             if pool.guest_profile_id is not None:
                 guest = guests.get(pool.guest_profile_id)
@@ -460,7 +575,7 @@ class RuntimeConfig(_Frozen):
                 raise ValueError("workload_pools must map each class to its matching worker pool")
         for pool in self.pools:
             if isinstance(pool.profile, KubernetesProfile):
-                if pool.profile.cluster_profile_id not in clusters:
+                if pool.profile.cluster_profile_id not in clusters and pool.name not in managed:
                     raise ValueError(f"pool {pool.name} references unknown Kubernetes cluster profile")
                 continue
             profile = profiles.get(pool.cloud_profile_id)

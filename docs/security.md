@@ -2,6 +2,10 @@
 
 > **0.6.10 candidate integration — unverified, not deployed.** These are source-defined security boundaries. Dated or passing receipts retained from the original account/private-runtime branch or published baseline apply only to those original sources, not this integrated candidate. No checks were run for this documentation integration.
 
+## Drover controller identity boundary
+
+Optional Drover cluster creation uses a dedicated project-scoped password only in the controller. Kolla mounts the protected controller directory read-only and validates the password file's owner, mode and path; shared API/worker configuration contains no Drover identity, password reference or CA path. Requests use explicit HTTPS trust, bounded responses and no ambient proxies. The journal contains intent hashes and operation identifiers, not credentials. A successful Drover create does not authorize sandbox use: pending pools are blocked from admission until a future independently verified credential and qualification contract exists. These are source-defined boundaries; real Drover and production acceptance are not established by synthetic tests.
+
 ## Private converter and upstream account boundary
 
 Provider selection, caller/native authorization, price snapshots, durable provider-start/checkpoints and the one customer debit remain Lumen-owned. The pinned Apache-2.0 Go Bifrost dependency supplies converters, not a stock gateway authority. Its authenticated loopback `/v1/execute` receives only the selected request-local credential and payload; it is not a public customer API, credential database, independent quota ledger, retry/fallback/shadow engine or account rotator. Child environment excludes service/provider/cloud/database secrets and ambient proxies; explicit CA paths preserve TLS trust. Request envelopes, provider bodies and upstream secret-bearing errors must not be logged. Child failure/stream truncation cannot trigger replay or credential reselection.
