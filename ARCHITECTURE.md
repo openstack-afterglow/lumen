@@ -681,9 +681,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "a06f18cee8ea40a0bb088db453dd3f16a46d0d6cac829d25fd2a1322dc6a0cd9",
-  "reviewed_at": "2026-11-19T18:24:28Z",
-  "summary": "Review provider account and credential creation timestamps, UTC settlement allocation aggregation without a ledger join, admin API schemas and focused regressions; no migration or billing change"
+  "source_sha256": "05b83ed8132f257dd197832b76985803d244179675fe175e622ecd4ec885546e",
+  "reviewed_at": "2026-12-09T10:41:56Z",
+  "summary": "credit.py quota usage split by payer (wallet vs domain pool), docs/api-reference.md admin quotas, tests/test_chat_quotas.py; additive response fields, no migration"
 }
 ```
 <!-- architecture-review:end -->
