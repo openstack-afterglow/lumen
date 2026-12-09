@@ -1,5 +1,10 @@
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+from lumen.models.chat_db import ChatUsageLog, UserWallet
 from lumen.services import credit
 
 
@@ -135,6 +140,9 @@ async def test_set_user_quota_creates_wallet_and_represents_unlimited_weekly(mon
         def scalar_one(self):
             return self.value
 
+        def all(self):
+            return []
+
     class FakeSession:
         def __init__(self):
             self.policy = None
@@ -198,3 +206,57 @@ async def test_set_user_quota_creates_wallet_and_represents_unlimited_weekly(mon
     assert result["configured_weekly_credit_limit"] is None
     assert result["weekly_limit_source"] == "user"
     assert result["weekly_bound_by_monthly"] is True
+
+
+class _SyncBackedSession:
+    """Run the real quota SQL against SQLite; only ``execute`` is awaited by the code under test."""
+
+    def __init__(self, sync):
+        self.sync = sync
+
+    async def execute(self, statement):
+        return self.sync.execute(statement)
+
+
+async def test_quota_usage_is_split_by_payer_and_excludes_system_and_old_rows():
+    engine = create_engine("sqlite:///:memory:")
+    ChatUsageLog.__table__.create(engine)
+    now = datetime.now(UTC).replace(tzinfo=None)
+    since = now - timedelta(days=1)
+
+    def row(event_id, user_id, cost, *, payer_domain_id=None, source="web", created_at=now):
+        return ChatUsageLog(
+            id=len(event_id), event_id=event_id, user_id=user_id, model_name="m", source=source,
+            credited_cost=Decimal(cost), payer_domain_id=payer_domain_id, created_at=created_at,
+        )
+
+    with sessionmaker(engine)() as sync:
+        sync.add_all([
+            row("a", "u1", "10"),
+            row("bb", "u1", "30", payer_domain_id="d1"),
+            row("ccc", "u1", "2.5", payer_domain_id="d1", source="api"),
+            row("dddd", "u1", "99", source="system"),
+            row("eeeee", "u1", "77", created_at=since - timedelta(days=1)),
+            row("ffffff", "u2", "4", payer_domain_id="d1"),
+        ])
+        sync.commit()
+        split = await credit._credited_split_since_batch(_SyncBackedSession(sync), {"u1", "u2", "u3"}, since=since)
+
+    assert split == {
+        "u1": credit.UsageSplit(wallet=Decimal("10"), domain=Decimal("32.5")),
+        "u2": credit.UsageSplit(wallet=Decimal("0"), domain=Decimal("4")),
+    }
+    assert split["u1"].total == Decimal("42.5")
+
+    public = credit._quota_public(
+        UserWallet(user_id="u1", project_id=None, max_quota_monthly=None, max_quota_weekly=None, is_active=True),
+        default_monthly=Decimal("100"),
+        month_used=split["u1"],
+        week_used=credit.UsageSplit(),
+    )
+    month = tuple(Decimal(public[key]) for key in (
+        "month_credited_cost", "month_wallet_credited_cost", "month_domain_credited_cost"))
+    week = tuple(Decimal(public[key]) for key in (
+        "week_credited_cost", "week_wallet_credited_cost", "week_domain_credited_cost"))
+    assert month == (Decimal("42.5"), Decimal("10"), Decimal("32.5"))
+    assert week == (Decimal("0"), Decimal("0"), Decimal("0"))

@@ -215,8 +215,13 @@ async def _lock_mutable_route(
     *,
     provider_id: int,
     model_ids: set[int] | None = None,
+    fence_active_runs: bool = True,
 ) -> tuple[LlmProvider | None, list[LlmModel]]:
-    """Lock provider then models so run creation and configuration mutation serialize."""
+    """Lock provider then models so run creation and configuration mutation serialize.
+
+    ``fence_active_runs=False`` is only for display rank, which no frozen run snapshot reads;
+    the row locks still serialize it with run creation.
+    """
     provider = (
         await session.execute(select(LlmProvider).where(LlmProvider.id == provider_id).execution_options(populate_existing=True).with_for_update())
     ).scalar_one_or_none()
@@ -229,6 +234,9 @@ async def _lock_mutable_route(
     models = (await session.execute(stmt)).scalars().all()
     if model_ids is not None and {model.id for model in models} != model_ids:
         raise ProviderNotFoundError("모델을 찾을 수 없습니다")
+
+    if not fence_active_runs:
+        return provider, models
 
     active_runs = (
         select(ChatRunProvider.run_id)

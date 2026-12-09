@@ -944,7 +944,7 @@ async def reorder_models(payload: ModelReorderRequest):
         await repository.reorder_models(**payload.model_dump())
     except errors.ProviderNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc), headers=_NO_STORE) from exc
-    except (errors.ModelOrderConflictError, errors.ActiveRunConfigurationConflict) as exc:
+    except errors.ModelOrderConflictError as exc:
         raise HTTPException(status_code=409, detail=str(exc), headers=_NO_STORE) from exc
     except errors.ProviderValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc), headers=_NO_STORE) from exc

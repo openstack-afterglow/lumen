@@ -415,7 +415,7 @@ NVIDIA NIM provider를 `name="NVIDIA"`, `api_provider="nvidia"`로 바꿔도 `pr
 
 `provider_id`와 목록 원소는 bool/float/string이 아닌 `1..9223372036854775807` strict 정수다. 두 목록은 각각 1~500개 unique ID이며 모든 필드가 필수이고 추가 필드는 422로 거부한다. `expected_model_ids`는 `GET /v1/admin/models`를 provider로 필터한 현재 `(sort_order,id)` 순서 전체(비활성·모든 종류 포함), `model_ids`는 같은 membership의 원하는 permutation이다. UI의 검색·종류·활성 필터 결과 일부만 보내면 안 된다.
 
-Provider→model ID 순서 잠금과 기존 provider 전체 active-run fence 아래 현재 목록을 대조한 뒤 한 transaction에서 바뀐 rank만 `0..N-1`로 정규화한다. 성공은 body 없는 `204`, `Cache-Control: no-store`다. 오래된 expected 순서·누락/추가/다른 provider ID 등 membership 충돌과 nonterminal run 사용은 `409`, provider 부재는 `404`, 입력 schema 위반은 `422`, 저장소 장애는 `503`이다. 충돌 시 부분 저장하지 않으며 클라이언트는 전체 관리자 목록을 다시 조회해야 한다. 가격·metadata·credential·활성/title/memory flag·timestamp 및 frozen route hash는 보존하고 기존 scalar sort_order PATCH는 유지한다.
+Provider→model ID 순서 잠금 아래(표시 rank는 실행 snapshot에 쓰이지 않으므로 active-run fence 없이, 실행 중인 run이 있어도) 현재 목록을 대조한 뒤 한 transaction에서 바뀐 rank만 `0..N-1`로 정규화한다. 성공은 body 없는 `204`, `Cache-Control: no-store`다. 오래된 expected 순서·누락/추가/다른 provider ID 등 membership 충돌은 `409`, provider 부재는 `404`, 입력 schema 위반은 `422`, 저장소 장애는 `503`이다. 충돌 시 부분 저장하지 않으며 클라이언트는 전체 관리자 목록을 다시 조회해야 한다. 가격·metadata·credential·활성/title/memory flag·timestamp 및 frozen route hash는 보존하고 기존 scalar sort_order PATCH는 유지한다.
 
 ### Coding CLI catalog와 exact route ID
 
@@ -526,6 +526,7 @@ API 키 발급·목록·이름·owner 한도 관리는 Keystone-only이며 curre
 - `GET /v1/admin/quotas`: 사용자 지갑 쿼터 목록 (`require_admin`). 선택적 `user_id` query로 한 사용자만 조회한다. Envelope은 runtime `default_monthly_credit_limit`, 항상 `null`인 독립 주간 기본값, `credit_policy`(`credit_per_usd`, `usd_per_credit`, formula), `items`를 반환한다. 각 item은 적용 중인 월·주간 한도와 사용량, 관리자 입력값인 `configured_*_credit_limit`, `*_limit_source`(`default`/`user`), `weekly_bound_by_monthly`를 구분한다. 지갑이 없거나 migration 뒤 column이 `NULL`인 사용자는 시스템 기본값을 상속한다.
 - `PUT /v1/admin/quotas/defaults`: 시스템 전체 기본 월 한도를 runtime에서 설정한다. Body는 `{"monthly_credit_limit": Decimal | null}`이고 `null`은 기본 월 한도 무제한이다. 개인 override가 없는 모든 사용자에게 다음 조회/admission부터 적용된다.
 - `PUT /v1/admin/quotas/{user_id}`: 사용자 개인 쿼터 override 설정 (`require_admin`). Body는 두 키가 모두 필수인 nullable `{"monthly_credit_limit": Decimal | null, "weekly_credit_limit": Decimal | null}`이고 positive Decimal은 명시 한도, JSON `null`은 해당 기간 명시적 무제한(DB `0`)이다. 유한 주간 한도가 유한 월 한도보다 크면 409로 거부한다.
+- 쿼터 항목(`GET`/`PUT`/`DELETE` 응답)의 `month_credited_cost`·`week_credited_cost`는 시스템 호출을 제외한 사용자 총 크레딧 사용량이며, 같은 값이 `*_wallet_credited_cost`(개인 지갑이 결제한 사용분, `payer_domain_id` 없음)와 `*_domain_credited_cost`(도메인 크레딧 풀이 결제한 사용분)의 합으로 함께 반환된다(`month_`·`week_` 접두). 총합 필드와 한도·source 필드는 그대로다.
 - `DELETE /v1/admin/quotas/{user_id}`: 개인 월·주간 값을 `NULL`로 되돌려 시스템 기본값 상속 상태로 복원한다. 지갑과 immutable usage ledger는 삭제하지 않는다.
 
 ### 응답 포맷과 프로젝션
