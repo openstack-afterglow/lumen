@@ -13,7 +13,7 @@ from sqlalchemy.exc import OperationalError
 
 from lumen.crypto import derive_encryption_subkey
 from lumen.db import get_session_factory, is_db_available, mark_db_unhealthy
-from lumen.models.chat_db import LlmModel, LlmProvider
+from lumen.models.chat_db import ChatModelTierMember, LlmModel, LlmProvider
 from lumen.models.chat_runs import ChatRun, ChatRunProvider
 from lumen.services.bifrost_runtime import BIFROST_VERSION
 from lumen.services.capabilities import provider_capabilities, reasoning_explicitly_unsupported
@@ -386,7 +386,6 @@ def _resolved_model(model: LlmModel, provider: LlmProvider, *, ref=None, require
         **context_tiers,
         "provider_id": provider.id,
         "model_id": model.id,
-        "fallback_group": getattr(model, "fallback_group", None),
         "config_version_hash": config_version_hash,
         "capabilities": capabilities,
         "reasoning_unsupported": reasoning_explicitly_unsupported(
@@ -965,31 +964,55 @@ async def resolve_model_by_id(
         raise ChatStorageUnavailable("chat DB 오류") from exc
 
 
-async def resolve_fallback_models(group: str, *, exclude: set[int], required_capabilities: tuple[str, ...]) -> list[dict]:
-    """Resolve active same-group candidates with normal credential selection, in recommendation order."""
+async def _tier_routes(session, tier: str, *, exclude: set[int], required_capabilities: tuple[str, ...]) -> list[dict]:
+    rows = (await session.execute(
+        select(LlmModel, LlmProvider)
+        .join(ChatModelTierMember, ChatModelTierMember.model_id == LlmModel.id)
+        .join(LlmProvider, LlmModel.provider_id == LlmProvider.id)
+        .where(
+            ChatModelTierMember.tier == tier,
+            LlmModel.id.not_in(exclude),
+            LlmModel.model_kind == "text",
+            LlmModel.is_active.is_(True),
+            LlmProvider.is_active.is_(True),
+        )
+        .order_by(ChatModelTierMember.position)
+    )).all()
+    routes = []
+    for model, provider in rows:
+        try:
+            routes.append(_resolved_model(model, provider, required_capabilities=required_capabilities))
+        except ProviderConfigurationChangedError:
+            continue
+    return routes
+
+
+async def resolve_fallback_models(tier: str, *, exclude: set[int], required_capabilities: tuple[str, ...]) -> list[dict]:
+    """Resolve the tier's remaining active models with normal credential selection, in chain order."""
     factory = _require_db()
     try:
         async with factory() as session:
-            rows = (await session.execute(
-                select(LlmModel, LlmProvider)
-                .join(LlmProvider, LlmModel.provider_id == LlmProvider.id)
-                .where(
-                    LlmModel.fallback_group == group,
-                    LlmModel.recommend_rank.is_not(None),
-                    LlmModel.id.not_in(exclude),
-                    LlmModel.model_kind == "text",
-                    LlmModel.is_active.is_(True),
-                    LlmProvider.is_active.is_(True),
+            return await _tier_routes(session, tier, exclude=exclude, required_capabilities=required_capabilities)
+    except OperationalError as exc:
+        mark_db_unhealthy()
+        raise ChatStorageUnavailable("chat DB 오류") from exc
+
+
+async def resolve_tier_primary(tier: str) -> dict | None:
+    """The first usable model of a tier chain, or None when the tier has none."""
+    routes = await resolve_fallback_models(tier, exclude=set(), required_capabilities=())
+    return routes[0] if routes else None
+
+
+async def model_in_tier(tier: str, model_id: int) -> bool:
+    factory = _require_db()
+    try:
+        async with factory() as session:
+            return (await session.execute(
+                select(ChatModelTierMember.position).where(
+                    ChatModelTierMember.tier == tier, ChatModelTierMember.model_id == model_id,
                 )
-                .order_by(LlmModel.recommend_rank)
-            )).all()
-            routes = []
-            for model, provider in rows:
-                try:
-                    routes.append(_resolved_model(model, provider, required_capabilities=required_capabilities))
-                except ProviderConfigurationChangedError:
-                    continue
-            return routes
+            )).first() is not None
     except OperationalError as exc:
         mark_db_unhealthy()
         raise ChatStorageUnavailable("chat DB 오류") from exc

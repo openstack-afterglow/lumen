@@ -910,6 +910,27 @@ CREATE TABLE `chat_model_call_reservations` (
   CONSTRAINT `ck_model_call_actual` CHECK (`actual_credits` is null or `actual_credits` >= 0)
 ) ENGINE=InnoDB;
 
+CREATE TABLE `chat_model_role_defaults` (
+  `role` varchar(16) NOT NULL,
+  `model_id` bigint NOT NULL,
+  PRIMARY KEY (`role`),
+  KEY `idx_chat_model_role_default_model` (`model_id`),
+  CONSTRAINT `fk_chat_model_role_default_model` FOREIGN KEY (`model_id`) REFERENCES `llm_models` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `ck_chat_model_role_name` CHECK (`role` in ('search','image','tts','stt','realtime','embedding','decision'))
+) ENGINE=InnoDB;
+
+CREATE TABLE `chat_model_tier_members` (
+  `tier` varchar(8) NOT NULL,
+  `position` int NOT NULL,
+  `model_id` bigint NOT NULL,
+  PRIMARY KEY (`tier`,`position`),
+  UNIQUE KEY `uq_chat_model_tier_member` (`tier`,`model_id`),
+  KEY `idx_chat_model_tier_model` (`model_id`),
+  CONSTRAINT `fk_chat_model_tier_model` FOREIGN KEY (`model_id`) REFERENCES `llm_models` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `ck_chat_model_tier_name` CHECK (`tier` in ('exp','slow','default','smol')),
+  CONSTRAINT `ck_chat_model_tier_position` CHECK (`position` >= 1)
+) ENGINE=InnoDB;
+
 CREATE TABLE `chat_plugin_bindings` (
   `id` char(36) NOT NULL,
   `kind` varchar(10) NOT NULL,

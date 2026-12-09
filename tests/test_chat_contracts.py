@@ -45,6 +45,7 @@ def test_default_feature_options_preserve_manual_memory_without_tools():
         "image_output": None,
         "audio_output": None,
         "video_output": None,
+        "model_tier": None,
     }
 
 

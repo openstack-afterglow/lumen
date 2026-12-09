@@ -16,7 +16,15 @@ from lumen.api.compat import openai as openai_api
 from lumen.api.models import ModelCreateRequest, ModelResponse, ModelUpdateRequest
 from lumen.models.api_requests import OpenAIChatResponse
 from lumen.models.chat_contracts import UsageComponent, UsageUpdatedPayload
-from lumen.models.chat_db import ChatUsageLog, LlmModel, LlmProvider, LlmProviderAccount, LlmProviderCredential
+from lumen.models.chat_db import (
+    ChatModelRoleDefault,
+    ChatModelTierMember,
+    ChatUsageLog,
+    LlmModel,
+    LlmProvider,
+    LlmProviderAccount,
+    LlmProviderCredential,
+)
 from lumen.scripts.migrate import MIGRATIONS, _sha256, _statements, load_manifest
 from lumen.services import advisor, completion_api, credit, graph, provider_metadata
 from lumen.services import stats as stats_service
@@ -1084,6 +1092,8 @@ def model_db(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
     LlmProvider.__table__.create(engine)
     LlmModel.__table__.create(engine)
+    ChatModelTierMember.__table__.create(engine)
+    ChatModelRoleDefault.__table__.create(engine)
     LlmProviderAccount.__table__.create(engine)
     LlmProviderCredential.__table__.create(engine)
     sync_factory = sessionmaker(engine, expire_on_commit=False)

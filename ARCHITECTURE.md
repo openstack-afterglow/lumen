@@ -17,13 +17,13 @@ Native chat, context, Decisions, image, audio and realtime requests can select a
 
 Migration 039 adds nullable `chat_agents.model_row_id`. Root and delegated agents use an exact pin if configured. Without a pin, a root run honors its explicit request; an agent's legacy default must resolve uniquely when used. The column has no catalog foreign key: removing a model cannot clear a pin and silently redirect an agent. Message history projects only the row ID from the run's frozen route, never provider credentials or the full snapshot.
 
-### Chat model recommendations and same-tier fallback
+### Chat model tiers, role defaults and tier fallback
 
-Migration 041 adds ranking, a default and optional fallback groups to `llm_models`. Only the admin recommendation endpoint replaces this configuration. Rank/default constraints back the transaction, and no model names are seeded. Catalog rows expose the three attributes without changing display order, provider version hashes or admission by exact model row ID.
+Migration 043 adds `chat_model_tier_members` and `chat_model_role_defaults`; it supersedes the migration 041 per-model rank, default and fallback-group columns, which stay in `llm_models` unused (a 041 selection is carried into the default tier). Four tiers, `exp` (specialist), `slow` (advanced), `default` and `smol` (small), are each an ordered chain of at most 16 distinct active text models; position 1 is the tier's primary model and the rest are its fallbacks, like omp's role models with `retry.fallbackChains`. One model may appear in several tiers. Each non-chat role (`search`, `image`, `tts`, `stt`, `realtime`, `embedding`, `decision`) has one default model of the matching kind (`search` is a text model with web search). Only the admin `GET/PUT /v1/admin/model-tiers` endpoint replaces this configuration atomically under the catalog row locks; no model names are seeded. Catalog rows expose their `tiers` memberships and `role_defaults` without changing display order, provider version hashes or admission by exact model row ID.
 
-Native durable chat freezes the chosen model's group at admission. Before any assistant output or tool call, a classified transient failure can advance to a distinct active, compatible same-group route in rank order. The attempt's encrypted journal records the exact next route and price snapshot atomically with `model_fallback`. Workers recheck credentials, caller scope, capabilities and credit bounds before new dispatch. A checkpoint replays the journaled selection/result and never reissues a started, unresolved attempt. Compaction, stateless and media transports do not switch models.
+A completion selects a tier with `features.model_tier`: without a named model the tier's first usable model is the primary, and a named model must belong to that tier (422 `model_tier_mismatch`; 409 `model_tier_unavailable` when the chain has no usable model). Native durable chat freezes the tier at admission. Before any assistant output or tool call, a classified transient failure can advance to a distinct active, compatible route of the same tier chain in position order; each new run starts again from the primary. The attempt's encrypted journal records the exact next route and price snapshot atomically with `model_fallback`. Workers recheck credentials, caller scope, capabilities and credit bounds before new dispatch. A checkpoint replays the journaled selection/result and never reissues a started, unresolved attempt. Compaction, stateless and media transports do not switch models.
 
-Settled usage components and reservations use each attempted route's rates and attribution. Known rejections settle at zero; indeterminate attempts keep their holds. The assistant message retains its actual model name. Native `/v1/runs/{run_id}/events` exposes `model_fallback` as a named SSE event; message execution history likewise exposes the public activity. See [operations](docs/operations.md#chat-model-recommendations-migration-041).
+Settled usage components and reservations use each attempted route's rates and attribution. Known rejections settle at zero; indeterminate attempts keep their holds. The assistant message retains its actual model name. Native `/v1/runs/{run_id}/events` exposes `model_fallback` as a named SSE event; message execution history likewise exposes the public activity. See [operations](docs/operations.md#chat-model-tiers-migration-043).
 
 ### Dashboard Agent Vault
 
@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "c0c929f017788f28127571c189caf1ad20d9ea23d76afda58ecfe1b16e0e1a7b",
-  "reviewed_at": "2026-12-09T17:10:23Z",
-  "summary": "Native model catalog refresh 2026-12-09.1"
+  "source_sha256": "ba2f6736595d1193e257d9b82375fe929e5078aaf1c0c7878e4fbe449afdcf9f",
+  "reviewed_at": "2026-12-09T17:19:46Z",
+  "summary": "Model tiers merged with the native catalog refresh"
 }
 ```
 <!-- architecture-review:end -->
