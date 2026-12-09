@@ -44,6 +44,7 @@ _OPENAI_REALTIME_KINDS = {
     "gpt-transcribe": "transcription",
     "gpt-realtime-translate": "translation",
     "gpt-live-1": "live",
+    "gpt-live-1.1": "live",
 }
 REALTIME_KINDS = ("conversation", "transcription", "translation", "live")
 # GPT-Live adds its own voices to the standard OpenAI set; marin is its default.

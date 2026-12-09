@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_version": "2026-11-18.2",
+  "catalog_version": "2026-12-09.1",
   "providers": {
     "openai": {
       "display_name": "OpenAI",
@@ -2583,21 +2583,42 @@
           "notes": null
         },
         {
+          "id": "gpt-live-1.1",
+          "aliases": [],
+          "kind": "realtime",
+          "display_name": "GPT-Live-1.1",
+          "status": "active",
+          "context_window": null,
+          "max_output_tokens": null,
+          "input_modalities": ["audio", "text"],
+          "output_modalities": ["audio", "text"],
+          "capabilities": {
+            "tool_call": true,
+            "vision": false,
+            "decisions": false
+          },
+          "token_pricing": null,
+          "media_pricing": {
+            "billing_basis": "session",
+            "realtime_session_per_minute": "0.05"
+          },
+          "source_urls": [
+            "https://developers.openai.com/api/docs/pricing",
+            "https://developers.openai.com/api/docs/models/gpt-live-1.1.md"
+          ],
+          "verified_at": "2026-12-09",
+          "notes": "Active session $0.05 per minute; WebRTC standby while inference is paused $0.02 per minute is not expressible in media_pricing. Session duration billed per second without minute rounding; backend model and tool charges are separate and not expressible in this media_pricing object."
+        },
+        {
           "id": "gpt-live-1",
           "aliases": [],
           "kind": "realtime",
           "display_name": "GPT-Live-1",
-          "status": "active",
+          "status": "deprecated",
           "context_window": null,
           "max_output_tokens": null,
-          "input_modalities": [
-            "audio",
-            "text"
-          ],
-          "output_modalities": [
-            "audio",
-            "text"
-          ],
+          "input_modalities": ["audio", "text"],
+          "output_modalities": ["audio", "text"],
           "capabilities": {
             "tool_call": true,
             "vision": false,
@@ -2612,8 +2633,8 @@
             "https://developers.openai.com/api/docs/pricing",
             "https://developers.openai.com/api/docs/models/gpt-live-1.md"
           ],
-          "verified_at": "2026-11-17",
-          "notes": "Session duration billed per second without minute rounding; backend model and tool charges are separate and not expressible in this media_pricing object."
+          "verified_at": "2026-12-09",
+          "notes": "Session duration billed per second without minute rounding; backend model and tool charges are separate and not expressible in this media_pricing object. Deprecated: shuts down June 1, 2027; migrate to gpt-live-1.1."
         },
         {
           "id": "gpt-realtime-translate",
@@ -3778,16 +3799,8 @@
           "status": "active",
           "context_window": 1048576,
           "max_output_tokens": 65536,
-          "input_modalities": [
-            "text",
-            "image",
-            "audio",
-            "video",
-            "pdf"
-          ],
-          "output_modalities": [
-            "text"
-          ],
+          "input_modalities": ["text", "image", "audio", "video", "pdf"],
+          "output_modalities": ["text"],
           "capabilities": {
             "vision": true,
             "tool_call": true,
@@ -3797,15 +3810,15 @@
             "web_search": true
           },
           "token_pricing": {
-            "input": "2.00",
-            "output": "10.00",
-            "cache_read": "0.10"
+            "input": "4.00",
+            "output": "20.00",
+            "cache_read": "0.20"
           },
           "media_pricing": {
             "token_rates": {
               "audio": {
-                "input_per_million": "2.00",
-                "cache_read_per_million": "0.10"
+                "input_per_million": "4.00",
+                "cache_read_per_million": "0.20"
               }
             }
           },
@@ -3815,28 +3828,20 @@
             "https://aistudio.google.com/docs/pricing",
             "https://aistudio.google.com/docs/models/gemini-4-carbon"
           ],
-          "verified_at": "2026-11-17",
-          "notes": "Unified 1,048,576-token context; max_output_tokens is default synchronous 65,536. Long decode supports up to 1,048,576 output tokens within the same unified context. Implicit caching only. Introductory prices through November 30, 2026; December 1 rates: input $4.00, output $20.00, cache read $0.20 per 1M tokens. Grounding/search/maps query fees and allowances are not expressible in media_pricing; token rates exclude those fees. Reasoning options API parameter: generationConfig.thinkingConfig.thinkingLevel (generateContent; SDK thinking_config.thinking_level)."
+          "verified_at": "2026-12-09",
+          "notes": "Unified 1,048,576-token context; max_output_tokens is default synchronous 65,536. Long decode supports up to 1,048,576 output tokens within the same unified context. Implicit caching only. Standard rates apply since December 1, 2026 (the introductory $2.00/$10.00/$0.10 expired November 30). Grounding/search/maps query fees and allowances are not expressible in media_pricing; token rates exclude those fees. Reasoning options API parameter: generationConfig.thinkingConfig.thinkingLevel (generateContent; SDK thinking_config.thinking_level)."
         },
         {
-          "id": "gemini-4-argon",
+          "id": "gemini-4-neon",
           "aliases": [],
           "kind": "text",
-          "reasoning_options": [{"type": "effort", "values": ["low", "medium", "high"]}],
-          "display_name": "Gemini 4 Argon",
+          "reasoning_options": [{"type": "effort", "values": ["low", "medium", "high", "xhigh"]}],
+          "display_name": "Gemini 4 Neon",
           "status": "active",
           "context_window": 1048576,
           "max_output_tokens": 65536,
-          "input_modalities": [
-            "text",
-            "image",
-            "audio",
-            "video",
-            "pdf"
-          ],
-          "output_modalities": [
-            "text"
-          ],
+          "input_modalities": ["text", "image", "audio", "video", "pdf"],
+          "output_modalities": ["text"],
           "capabilities": {
             "vision": true,
             "tool_call": true,
@@ -3846,15 +3851,15 @@
             "web_search": true
           },
           "token_pricing": {
-            "input": "2.00",
-            "output": "10.00",
-            "cache_read": "0.10"
+            "input": "3.00",
+            "output": "15.00",
+            "cache_read": "0.15"
           },
           "media_pricing": {
             "token_rates": {
               "audio": {
-                "input_per_million": "2.00",
-                "cache_read_per_million": "0.10"
+                "input_per_million": "3.00",
+                "cache_read_per_million": "0.15"
               }
             }
           },
@@ -3862,10 +3867,53 @@
             "https://aistudio.google.com/docs/document-processing",
             "https://aistudio.google.com/docs/thinking?generate-content=true",
             "https://aistudio.google.com/docs/pricing",
-            "https://aistudio.google.com/docs/models/gemini-4-argon"
+            "https://aistudio.google.com/docs/models/gemini-4-neon",
+            "https://aistudio.google.com/docs/whats-new-gemini-4-neon"
           ],
-          "verified_at": "2026-11-17",
-          "notes": "Unified 1,048,576-token context; max_output_tokens is default synchronous 65,536. Long decode supports up to 1,048,576 output tokens within the same unified context. Implicit caching only. Introductory prices through November 30, 2026; December 1 rates: input $4.00, output $20.00, cache read $0.20 per 1M tokens. Grounding/search/maps query fees and allowances are not expressible in media_pricing; token rates exclude those fees. Reasoning options API parameter: generationConfig.thinkingConfig.thinkingLevel (generateContent; SDK thinking_config.thinking_level)."
+          "verified_at": "2026-12-09",
+          "notes": "Unified 1,048,576-token context; max_output_tokens is default synchronous 65,536. Long decode supports up to 1,048,576 output tokens within the same unified context. Implicit caching only. Defaults to thinking level high, supports xhigh and rejects minimal. Grounding/search/maps query fees and allowances are not expressible in media_pricing; token rates exclude those fees. Reasoning options API parameter: generationConfig.thinkingConfig.thinkingLevel (generateContent; SDK thinking_config.thinking_level)."
+        },
+        {
+          "id": "gemini-4-argon",
+          "aliases": [],
+          "kind": "text",
+          "reasoning_options": [{"type": "effort", "values": ["low", "medium", "high"]}],
+          "display_name": "Gemini 4 Argon",
+          "status": "deprecated",
+          "context_window": 1048576,
+          "max_output_tokens": 65536,
+          "input_modalities": ["text", "image", "audio", "video", "pdf"],
+          "output_modalities": ["text"],
+          "capabilities": {
+            "vision": true,
+            "tool_call": true,
+            "reasoning": true,
+            "prompt_caching": true,
+            "structured_output": true,
+            "web_search": true
+          },
+          "token_pricing": {
+            "input": "4.00",
+            "output": "20.00",
+            "cache_read": "0.20"
+          },
+          "media_pricing": {
+            "token_rates": {
+              "audio": {
+                "input_per_million": "4.00",
+                "cache_read_per_million": "0.20"
+              }
+            }
+          },
+          "source_urls": [
+            "https://aistudio.google.com/docs/document-processing",
+            "https://aistudio.google.com/docs/thinking?generate-content=true",
+            "https://aistudio.google.com/docs/pricing",
+            "https://aistudio.google.com/docs/models/gemini-4-argon",
+            "https://aistudio.google.com/docs/deprecations"
+          ],
+          "verified_at": "2026-12-09",
+          "notes": "Unified 1,048,576-token context; max_output_tokens is default synchronous 65,536. Long decode supports up to 1,048,576 output tokens within the same unified context. Implicit caching only. Standard rates apply since December 1, 2026. Deprecated: from December 15, 2026 requests to gemini-4-argon route automatically to gemini-4-carbon at Gemini 4 Carbon rates; migrate to gemini-4-carbon or gemini-4-neon. Grounding/search/maps query fees and allowances are not expressible in media_pricing; token rates exclude those fees. Reasoning options API parameter: generationConfig.thinkingConfig.thinkingLevel (generateContent; SDK thinking_config.thinking_level)."
         },
         {
           "id": "gemini-4-hydrogen",
@@ -4506,6 +4554,37 @@
           "notes": "Introductory prices through December 31, 2026; January 1, 2027 token rates double. Grounding/search/maps query fees and allowances are not expressible in media_pricing; token rates exclude those fees."
         },
         {
+          "id": "gemini-nano-banana-3",
+          "aliases": [],
+          "kind": "image",
+          "reasoning_options": [{"type": "effort", "values": ["minimal", "medium", "high"]}],
+          "display_name": "Gemini Nano Banana 3",
+          "status": "active",
+          "context_window": 131072,
+          "max_output_tokens": 65536,
+          "input_modalities": ["text", "image", "video", "pdf"],
+          "output_modalities": ["text", "image"],
+          "capabilities": {
+            "vision": true,
+            "tool_call": false,
+            "reasoning": true,
+            "prompt_caching": false,
+            "structured_output": false,
+            "web_search": true
+          },
+          "token_pricing": {
+            "input": "1.50",
+            "output": "7.50"
+          },
+          "media_pricing": null,
+          "source_urls": [
+            "https://aistudio.google.com/docs/pricing",
+            "https://aistudio.google.com/docs/models/gemini-nano-banana-3"
+          ],
+          "verified_at": "2026-12-09",
+          "notes": "Image output $30.00/1M tokens (about $0.0336 per 1K, $0.0504 per 2K, $0.113 per 4K and $0.3402 per 8K image); text and thinking output $7.50 and image/video/text input $1.50 per 1M tokens. No published reservation_usd; media_pricing remains null. Published image equivalents are resolution-dependent, not a universal per-image tariff. Grounding/search/maps query fees and allowances are not expressible in media_pricing; token rates exclude those fees. Reasoning options API parameter: thinking level (minimal, medium default, high); see the model page."
+        },
+        {
           "id": "gemini-nano-banana-2.1",
           "aliases": [],
           "kind": "image",
@@ -4870,6 +4949,36 @@
           "notes": "Audio output $20.00/1M tokens. No published reservation_usd; media_pricing remains null. Per-duration equivalents are not independent duration tariffs."
         },
         {
+          "id": "gemini-4-live",
+          "aliases": [],
+          "kind": "realtime",
+          "display_name": "Gemini 4 Live",
+          "status": "active",
+          "context_window": 131072,
+          "max_output_tokens": 65536,
+          "input_modalities": ["text", "image", "audio"],
+          "output_modalities": ["text", "audio"],
+          "capabilities": {
+            "vision": true,
+            "tool_call": true,
+            "reasoning": true,
+            "prompt_caching": false,
+            "structured_output": false,
+            "web_search": true
+          },
+          "token_pricing": {
+            "input": "0.75",
+            "output": "4.50"
+          },
+          "media_pricing": null,
+          "source_urls": [
+            "https://aistudio.google.com/docs/pricing",
+            "https://aistudio.google.com/docs/models/gemini-4-live"
+          ],
+          "verified_at": "2026-12-09",
+          "notes": "Audio input $3.00, audio output $12.00, image/video input $1.00 per 1M tokens. Text rates are token_pricing. Fast default mode, optional thinking_level LOW, MEDIUM or HIGH on the same endpoint. Duration equivalents do not replace token billing; no published reservation_usd, media_pricing remains null. Grounding/search/maps query fees and allowances are not expressible in media_pricing; token rates exclude those fees."
+        },
+        {
           "id": "gemini-3.8-live",
           "aliases": [],
           "kind": "realtime",
@@ -5188,6 +5297,33 @@
           ],
           "verified_at": "2026-11-17",
           "notes": "Audio input $3.50/1M tokens; text output $21.00/1M tokens. Published per-minute prices are estimates. No published reservation_usd; media_pricing remains null."
+        },
+        {
+          "id": "gemini-4-live-translate",
+          "aliases": [],
+          "kind": "realtime",
+          "display_name": "Gemini 4 Live Translate",
+          "status": "active",
+          "context_window": 16384,
+          "max_output_tokens": 32768,
+          "input_modalities": ["audio"],
+          "output_modalities": ["text", "audio"],
+          "capabilities": {
+            "vision": false,
+            "tool_call": false,
+            "reasoning": false,
+            "prompt_caching": false,
+            "structured_output": false,
+            "web_search": false
+          },
+          "token_pricing": null,
+          "media_pricing": null,
+          "source_urls": [
+            "https://aistudio.google.com/docs/pricing",
+            "https://aistudio.google.com/docs/models/gemini-4-live-translate"
+          ],
+          "verified_at": "2026-12-09",
+          "notes": "Audio input $3.50 and audio output $21.00 per 1M tokens (25 tokens per second of audio). Per-minute equivalents are approximate; no published reservation_usd, media_pricing remains null."
         },
         {
           "id": "gemini-3.5-live-translate-preview",
