@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "ea1ae153733eb531acdb7b6ede2c35bd67cfb0936bf18a137ac3572a2ad7a54f",
-  "reviewed_at": "2026-12-09T17:02:14Z",
-  "summary": "Model tiers: migration 043 test coverage fixes"
+  "source_sha256": "bb9cd572d691309462b51d6dd2f65e7289b72007c1f575f52b388c5316faa23a",
+  "reviewed_at": "2026-12-09T17:03:20Z",
+  "summary": "Model tiers: identity catalog test cleanup"
 }
 ```
 <!-- architecture-review:end -->

@@ -165,6 +165,8 @@ async def test_catalog_backfill_rename_rank_and_encrypted_transport_survive_relo
                 "llm_provider_auth_attempts",
                 "llm_provider_credentials",
                 "llm_provider_accounts",
+                "chat_model_tier_members",
+                "chat_model_role_defaults",
                 "llm_models",
                 "llm_providers",
             ):
