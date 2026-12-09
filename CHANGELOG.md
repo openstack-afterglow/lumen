@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.6.22 — 2026-12-09 (prepared; publish and rollout recorded separately)
+## 0.6.22 — 2026-12-09 (published and deployed; sandbox runtime remains off)
 
-- **릴리스 / Release:** 0.6.21 이후 변경을 담는 patch 릴리스다. migration 041이 추가된다(추가형: nullable 열). / Patch release with the changes since 0.6.21. Adds migration 041 (additive: nullable columns).
+- **릴리스 / Release:** 불변 tag `0.6.22`(`262fae08`)를 발행하고 DMS Lab 세 컨트롤러에 2026-12-09 15:30 UTC에 배포했다. migration 041을 같은 drain된 cohort에서 적용했다. 수신증은 `docs/testing.md`에 있다. / Published immutable tag `0.6.22` (`262fae08`) and deployed it to the three DMS Lab controllers on 2026-12-09 at 15:30 UTC. Migration 041 was applied in the same drained cohort. The receipt is in `docs/testing.md`.
 - **한국어 — 모델 추천:** 관리자가 모델 추천 순서, 기본 모델, 같은 그룹 fallback을 설정한다(`PUT /v1/admin/model-recommendations`). 출력 시작 전 실행 오류는 같은 그룹의 다음 모델로 한 번 넘기고, 과금·이벤트 journal·replay 안전성은 유지한다. fallback 이벤트가 실행 기록에 표시된다.
 - **English — Model recommendations:** Administrators configure the recommended order, the default model and same-group fallback (`PUT /v1/admin/model-recommendations`). A pre-output execution failure moves to the next model of the same group once, preserving billing attribution, the event journal and replay safety. Fallback events appear in the execution history.
 - **한국어 — 모델 순서 변경:** `POST /v1/admin/models/reorder`는 표시 순위(rank)만 바꾸므로 프로바이더에 진행 중인 채팅 run이 있어도 409로 막지 않는다. provider·model 행 잠금과 expected-order 비교(409)는 그대로다. 가격·설정 변경의 active-run 보호는 유지된다.
