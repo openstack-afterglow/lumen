@@ -37,6 +37,8 @@ def _typed_reason(error: dict) -> str:
     loc = error["loc"]
     field = str(loc[-1]) if loc else ""
     message = str(error.get("ctx", {}).get("error", ""))
+    if any(str(part).startswith("drover") for part in loc) or "Drover" in message:
+        return "runtime_drover_config"
     if "fixed worker" in message or "fixed_workers" in loc or field.startswith("worker_client_"):
         return "runtime_worker_identity"
     if field == "qualification_sha256":
@@ -140,6 +142,13 @@ def validate_config(payload: dict) -> tuple[RuntimeConfig | None, list[dict]]:
     storage_required = payload.get("batch_enabled") is True or payload.get("media_enabled") is True
     config = None
     files = []
+    raw_runtime = payload.get("runtime_config")
+    if (isinstance(raw_runtime, dict) and raw_runtime.get("drover_managed_pools")
+            and raw_runtime.get("drover") is None):
+        raise PrecheckFailure("runtime_drover_config")
+    if (isinstance(raw_runtime, dict) and raw_runtime.get("drover") is not None
+            and payload.get("runtime_enabled") is not True):
+        raise PrecheckFailure("runtime_drover_disabled")
     if payload.get("runtime_enabled") is True:
         raw = payload.get("runtime_config")
         if not isinstance(raw, dict):
@@ -175,6 +184,39 @@ def validate_config(payload: dict) -> tuple[RuntimeConfig | None, list[dict]]:
             config.tls.ca_key_file, config.tls.key_file, config.tls.operator_client_key_file,
         } else "tls_public"} for path in paths[1:])
         files.append({"path": config.dispatch_key.file, "kind": "dispatch"})
+        if config.drover is not None:
+            if payload.get("controller_enabled") is not True:
+                raise PrecheckFailure("runtime_drover_controller")
+            files.extend((
+                {"path": config.drover.password.file, "kind": "drover_password"},
+                {"path": config.drover.ca_file, "kind": "drover_ca"},
+            ))
+            sources = payload.get("service_volumes", {})
+            controller_root = payload.get("controller_secrets_dir")
+            if (not isinstance(sources, dict) or not isinstance(controller_root, str)
+                    or not Path(controller_root).is_absolute()):
+                raise PrecheckFailure("runtime_drover_mount")
+            root = Path(controller_root)
+            if str(root) != controller_root or ".." in root.parts or root == Path("/"):
+                raise PrecheckFailure("runtime_drover_mount")
+            expected = f"{controller_root}:/etc/lumen/controller:ro"
+            for service in ("lumen-api", "lumen-worker", "lumen-controller"):
+                volumes = sources.get(service)
+                if not isinstance(volumes, list) or any(not isinstance(volume, str) for volume in volumes):
+                    raise PrecheckFailure("runtime_drover_mount")
+                if service == "lumen-controller" and volumes.count(expected) != 1:
+                    raise PrecheckFailure("runtime_drover_mount")
+                for volume in volumes:
+                    source, _, target = volume.partition(":")
+                    path = Path(os.path.normpath(source))
+                    secret_source = path.is_absolute() and (
+                        path == root or path in root.parents or root in path.parents)
+                    if secret_source and (service != "lumen-controller" or volume != expected):
+                        raise PrecheckFailure("runtime_drover_mount")
+                    if service != "lumen-controller" and (
+                            path.name == "controller-lumen.conf"
+                            or target.split(":")[0].startswith("/etc/lumen/controller/drover")):
+                        raise PrecheckFailure("runtime_drover_mount")
         pools = [pool for pool in config.pools if pool.enabled]
         trusted = [pool for pool in pools if pool.role != "sandbox"]
         if trusted:
@@ -190,16 +232,21 @@ def validate_config(payload: dict) -> tuple[RuntimeConfig | None, list[dict]]:
         kubernetes_files = []
         for pool in pools:
             if pool.backend == "kubernetes":
-                cluster = config.kubernetes_cluster(pool.profile.cluster_profile_id)
+                cluster = next((cluster for cluster in config.kubernetes_clusters
+                                if cluster.id == pool.profile.cluster_profile_id), None)
                 entries = [
-                    {"path": cluster.ca_file, "kind": "kubernetes_ca"},
-                    *([{"path": cluster.bearer_token.file, "kind": "kubernetes_token"}] if cluster.bearer_token else [
-                        {"path": cluster.drover.password.file, "kind": "drover_password"},
-                        {"path": cluster.drover.ca_file, "kind": "drover_ca"},
-                    ]),
-                    {"path": cluster.qualification_file, "kind": "kubernetes_qualification", "pool_name": pool.name},
                     {"path": pool.profile.tool_manifest_file, "kind": "kubernetes_manifest", "pool_name": pool.name},
                 ]
+                if cluster is not None:
+                    entries = [
+                        {"path": cluster.ca_file, "kind": "kubernetes_ca"},
+                        *([{"path": cluster.bearer_token.file, "kind": "kubernetes_token"}] if cluster.bearer_token else [
+                            {"path": cluster.drover.password.file, "kind": "drover_password"},
+                            {"path": cluster.drover.ca_file, "kind": "drover_ca"},
+                        ]),
+                        {"path": cluster.qualification_file, "kind": "kubernetes_qualification", "pool_name": pool.name},
+                        *entries,
+                    ]
                 if any(not _controller_path(entry["path"]) for entry in entries):
                     raise PrecheckFailure("runtime_kubernetes_mount")
                 for entry in entries:
@@ -387,6 +434,14 @@ def _read_material(path: str, *, mount_root: str = "/etc/lumen/controller") -> t
                  if candidate.is_relative_to(prefix)), Path(mount_root))
     if candidate.is_relative_to(root) and not candidate.parent.resolve(strict=True).is_relative_to(root.resolve(strict=True)):
         raise OSError("parent escapes controller mount")
+    if candidate.is_relative_to(root / "drover"):
+        parent = root
+        for part in ("", *candidate.parent.relative_to(root).parts):
+            parent = parent / part
+            metadata = parent.lstat()
+            if (not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != 0 or metadata.st_gid != 0
+                    or stat.S_IMODE(metadata.st_mode) not in {0o700, 0o750}):
+                raise OSError("Drover material requires protected root-owned ancestor directories")
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
         metadata = os.fstat(stream.fileno())
@@ -532,8 +587,8 @@ def _validate_kubernetes_material(config: RuntimeConfig, entry: dict, data: byte
             raise PrecheckFailure("runtime_kubernetes_material") from None
         return
     pool = config.pool(entry["pool_name"])
-    cluster = config.kubernetes_cluster(pool.profile.cluster_profile_id)
     qualification = kind == "kubernetes_qualification"
+    cluster = config.kubernetes_cluster(pool.profile.cluster_profile_id) if qualification else None
     limit = 65536 if qualification else 1048576
     digest = cluster.qualification_sha256 if qualification else pool.profile.tool_manifest_sha256
     reason = "runtime_kubernetes_qualification" if qualification else "runtime_kubernetes_manifest"
@@ -608,7 +663,8 @@ def validate_material(payload: dict, *, now: datetime | None = None, read_materi
     for entry in files:
         reason = ("runtime_ca_invalid" if entry["kind"] == "ca" else
                   "runtime_guest_config_file" if entry["kind"] == "profile" else
-                  "runtime_kubernetes_material" if entry["kind"].startswith("kubernetes_") else "runtime_tls_material")
+                  "runtime_kubernetes_material" if entry["kind"].startswith("kubernetes_") else
+                  "runtime_drover_material" if entry["kind"].startswith("drover_") else "runtime_tls_material")
         try:
             data, metadata = read_material(entry["path"])
         except OSError:
@@ -628,6 +684,11 @@ def validate_material(payload: dict, *, now: datetime | None = None, read_materi
                     if metadata.get("mode") not in {"0400", "0600", "0444", "0644"}:
                         raise ValueError()
                     ca_identity(data)
+                    from cryptography import x509
+
+                    cert = x509.load_pem_x509_certificate(data)
+                    if not cert.not_valid_before_utc <= now < cert.not_valid_after_utc:
+                        raise ValueError()
             except (ValueError, UnicodeError, SandboxCredentialError):
                 raise PrecheckFailure("runtime_drover_material") from None
             continue

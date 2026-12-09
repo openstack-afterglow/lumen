@@ -28,6 +28,11 @@ from lumen.services.infrastructure.bootstrap import _ca, make_bootstrap_router
 from lumen.services.infrastructure.config import RuntimeConfig
 from lumen.services.infrastructure.controller import ResourceController
 from lumen.services.infrastructure.dispatch import make_dispatch_router
+from lumen.services.infrastructure.drover_controller import (
+    DroverLifecycle,
+    managed_pool_names,
+    validate_static_cutovers,
+)
 from lumen.services.infrastructure.identity import make_identity_router
 from lumen.services.infrastructure.kubernetes import KubernetesProvider
 from lumen.services.infrastructure.nova import NovaProvider
@@ -94,6 +99,10 @@ def build_providers(config: RuntimeConfig) -> dict[str, object]:
     only in ``development``; production always builds real Nova/Zun providers so a
     stray environment variable can never substitute a fake backend in a real cloud.
     """
+    managed = managed_pool_names(config)
+    unmanaged = tuple(pool for pool in config.pools if pool.enabled and pool.name not in managed)
+    if not unmanaged:
+        return {}
     override = os.environ.get("LUMEN_CONTROLLER_PROVIDER_FACTORY", "").strip()
     if override:
         if os.environ.get("AFTERGLOW_ENV", "development").strip().lower() != "development":
@@ -101,17 +110,17 @@ def build_providers(config: RuntimeConfig) -> dict[str, object]:
         else:
             module_name, _, attribute = override.partition(":")
             factory = getattr(importlib.import_module(module_name), attribute)
-            result = factory(config)
+            result = factory(config.model_copy(update={"pools": unmanaged}) if managed else config)
             if isinstance(result, dict):
                 return {pool.name: result[pool.name] if pool.name in result else result[pool.backend]
-                        for pool in config.pools if pool.enabled}
-            return {pool.name: result for pool in config.pools if pool.enabled}
+                        for pool in config.pools if pool.enabled and pool.name not in managed}
+            return {pool.name: result for pool in config.pools if pool.enabled and pool.name not in managed}
     providers: dict[str, object] = {}
     if config.tls is None:
         raise ValueError("controller TLS material is required")
     ca_pem = Path(config.tls.ca_file).read_text(encoding="ascii")
     for pool in config.pools:
-        if not pool.enabled:
+        if not pool.enabled or pool.name in managed:
             continue
         if pool.backend == "kubernetes":
             cluster = config.kubernetes_cluster(pool.profile.cluster_profile_id)
@@ -162,14 +171,30 @@ async def _run_controller(config: RuntimeConfig, providers: dict[str, object], *
     if logger.isEnabledFor(logging.DEBUG):
         logger.debug("controller preflight state provider_count=%d tls_configured=%s",
                      len(providers), config.tls is not None)
+    managed = managed_pool_names(config)
+    drover_names = {intent.pool_name for intent in config.drover.clusters} if config.drover else set()
     for pool in config.pools:
         if pool.enabled:
+            if pool.name in managed:
+                if pool.name not in drover_names:
+                    raise ValueError(f"missing controller Drover intent for pool {pool.name}")
+                continue
             if pool.name not in providers:
                 raise ValueError(f"missing provider for pool {pool.name}")
             await asyncio.to_thread(providers[pool.name].preflight, pool)
     logger.info("controller preflight complete enabled_pools=%d", enabled_pools)
-    controller = ResourceController(config, providers, owner=f"{os.uname().nodename}-{uuid.uuid4()}")
+    if drover_names:
+        logger.info("Drover managed pools awaiting trusted qualification count=%d", len(drover_names))
     server = internal_server(config)
+    drover = DroverLifecycle.from_config(config)
+    try:
+        controller = ResourceController(
+            config, providers, owner=f"{os.uname().nodename}-{uuid.uuid4()}", drover=drover,
+        )
+    except BaseException:
+        if drover is not None:
+            await drover.aclose()
+        raise
     server_task = asyncio.create_task(server.serve())
     reconcile_task = asyncio.create_task(controller.run())
 
@@ -207,6 +232,8 @@ async def _run_controller(config: RuntimeConfig, providers: dict[str, object], *
         ready_watcher.cancel()
         await asyncio.gather(server_task, reconcile_task, return_exceptions=True)
         await asyncio.gather(ready_watcher, return_exceptions=True)
+        if drover is not None:
+            await drover.aclose()
         logger.info("controller shutdown complete")
 
 
@@ -223,6 +250,7 @@ async def _serve() -> None:
     try:
         registry.load()
         await registry.start(build_host())
+        await validate_static_cutovers(config)
         providers = build_providers(config)
         await run_controller(config, providers)
     finally:

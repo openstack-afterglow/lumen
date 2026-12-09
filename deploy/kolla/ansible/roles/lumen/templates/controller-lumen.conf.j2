@@ -1,0 +1,4 @@
+{% extends "lumen.conf.j2" %}
+{% block runtime_config %}
+runtime_config = {{ ((dict(lumen_runtime_config.items() | rejectattr('0', 'equalto', 'drover_managed_pools')) | combine({'drover_managed_pools': ((lumen_runtime_config.get('drover') or {}).get('clusters', []) | map(attribute='pool_name') | list)} if lumen_runtime_config.get('drover') is not none else {}) | combine({'enabled': true, 'listen_host': lumen_controller_listen_address, 'listen_port': lumen_controller_listen_port})) | to_json) | to_json }}
+{% endblock %}

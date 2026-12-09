@@ -220,6 +220,10 @@ lumen_bifrost_shutdown_seconds: 30
 # Kubernetes sandbox pools use an operator-created, qualified cluster, with
 # either bearer_token.file or renewable drover source, CA, qualification and tool manifest.
 # The role never creates clusters or guesses image/flavor/network IDs.
+# Optional runtime_config.drover uses explicit desired cluster intents and a
+# project-scoped identity. Only controller-lumen.conf retains that config.
+# Password and verified CA files live below /etc/lumen/controller/drover/ in
+# the existing read-only controller mount; this role never writes their values.
 lumen_runtime_enabled: false
 lumen_runtime_config: {}
 # Operator-supplied deployment evidence. Empty/false defaults deliberately fail
@@ -432,7 +436,7 @@ lumen_services:
     user: "0"
     restart_policy: unless-stopped
     volumes:
-      - "/etc/kolla/lumen/lumen.conf:/etc/lumen/lumen.conf:ro"
+      - "{{ '/etc/kolla/lumen/controller-lumen.conf' if lumen_runtime_enabled | bool and lumen_runtime_config.get('drover') is not none else '/etc/kolla/lumen/lumen.conf' }}:/etc/lumen/lumen.conf:ro"
       - "{{ lumen_policy_directory }}:/etc/lumen/policy.d:ro"
       - "{{ lumen_controller_secrets_dir }}:/etc/lumen/controller:ro"
       - "kolla_logs:/var/log/kolla/"

@@ -1269,3 +1269,255 @@ async def test_expired_approval_denial_resumes_only_authenticated_dispatch(lazy_
     assert await interactions._reconcile_v2_approval_interrupt(
         run_id=run_id, owner="worker#2", calls=calls, resume=True
     ) == [{"call_id": "expired-navigation", "decision": "deny"}]
+
+
+def _drover_pending_config(pool, *, static_profile=False, actual_intent=True):
+    from lumen.services.infrastructure.config import PoolConfig
+
+    definition = PoolConfig.model_validate({
+        "name": pool.name, "role": "sandbox", "backend": "kubernetes", "enabled": True,
+        "image": "registry.example/sandbox@sha256:" + "a" * 64, "architecture": "x86_64",
+        "min_replicas": 0, "max_replicas": 4,
+        "sandbox": {"workspace_bytes": 128 * 1024**2, "memory_bytes": 1024**3,
+                    "cpu_millis": 1000, "pids_limit": 256},
+        "profile": {"backend": "kubernetes", "cluster_profile_id": "pending-cluster",
+                    "tool_manifest_file": "/test/tools.json", "tool_manifest_sha256": "b" * 64,
+                    "controller_ingress_cidrs": ["192.0.2.11/32"], "bootstrap_egress_cidrs": ["192.0.2.11/32"]},
+    })
+    cluster = SimpleNamespace(id="pending-cluster", namespace="old-static-namespace")
+
+    def lookup(_profile_id):
+        if not static_profile:
+            raise AssertionError("pending managed pool must not require a static cluster")
+        return cluster
+
+    return SimpleNamespace(
+        deployment_id=pool.deployment_id, pools=(definition,), guest_profiles=(),
+        drover_managed_pools=(pool.name,),
+        drover=SimpleNamespace(clusters=(SimpleNamespace(pool_name=pool.name),)) if actual_intent else None,
+        kubernetes_cluster=lookup,
+    )
+
+
+async def _current_fixture_leader():
+    return None
+
+
+@pytest.mark.parametrize("static_profile", [False, True])
+async def test_pending_drover_sync_disables_admission_but_preserves_pool_lease(pool, monkeypatch, static_profile):
+    config = _drover_pending_config(pool, static_profile=static_profile)
+    monkeypatch.setattr(store, "get_settings", lambda: SimpleNamespace(runtime_config=config))
+    _, fence = await store.claim_pool_lease(pool.id, "pending-controller", 30)
+    [pending] = await store.sync_pools(config, leader_check=_current_fixture_leader)
+    assert not pending.enabled
+    assert pending.cluster_profile_id is None and pending.namespace is None
+    assert pending.reconcile_lease_owner == "pending-controller" and pending.reconcile_fence == fence
+    assert await store.pool_lease_owned(pool.id, "pending-controller", fence)
+    assert await store.claim_pool_lease(pool.id, "pending-controller", 30) is None
+    assert await store.claim_pool_lease(pool.id, "other-controller", 30, managed_pending=True) is None
+    assert await store.release_pool_lease(pool.id, "pending-controller", fence)
+    claimed, next_fence = await store.claim_pool_lease(pool.id, "pending-controller", 30, managed_pending=True)
+    assert not claimed.enabled and next_fence > fence
+    assert not await store.release_pool_lease(pool.id, "pending-controller", fence)
+    with pytest.raises(ResourceUnavailable, match="pool_unavailable"):
+        await store.request_resource(
+            claimed, role="sandbox", request_fingerprint="c" * 64, image_ref=claimed.image_ref,
+            policy_digest=claimed.profile_digest, deadline=None,
+            owner="pending-controller", fence=next_fence,
+        )
+    assert await store.occupancy(pool.id) == 0
+
+
+async def test_shared_pending_marker_without_controller_intent_cannot_claim(pool, monkeypatch):
+    config = _drover_pending_config(pool, actual_intent=False)
+    monkeypatch.setattr(store, "get_settings", lambda: SimpleNamespace(runtime_config=config))
+    [pending] = await store.sync_pools(config, leader_check=_current_fixture_leader)
+    assert not pending.enabled
+    assert await store.claim_pool_lease(pool.id, "api-worker", 30, managed_pending=True) is None
+    assert not store.managed_pool_pending(pending)
+
+
+async def test_pending_controller_claim_requires_exact_configured_pool_digest(pool, monkeypatch):
+    config = _drover_pending_config(pool)
+    monkeypatch.setattr(store, "get_settings", lambda: SimpleNamespace(runtime_config=config))
+    await store.sync_pools(config, leader_check=_current_fixture_leader)
+    async with get_session_factory()() as session, session.begin():
+        (await session.get(ChatRuntimePool, pool.id)).profile_digest = "f" * 64
+    assert await store.claim_pool_lease(pool.id, "pending-controller", 30, managed_pending=True) is None
+
+
+async def test_shared_marker_blocks_stale_enabled_admission_and_direct_assignment(pool, monkeypatch):
+    from lumen.services.durable_runs.budgets import LockOrder
+
+    config = _drover_pending_config(pool, static_profile=True, actual_intent=False)
+    definition = config.pools[0]
+    monkeypatch.setattr(store, "get_settings", lambda: SimpleNamespace(runtime_config=config))
+    async with get_session_factory()() as session, session.begin():
+        row = await session.get(ChatRuntimePool, pool.id)
+        row.role, row.backend = "sandbox", "kubernetes"
+        row.namespace, row.cluster_profile_id = "old-static-namespace", "pending-cluster"
+        row.profile_digest = definition.digest()
+    # Existing enabled rows may survive until the elected leader next syncs.
+    with pytest.raises(ResourceUnavailable, match="sandbox_pool_unavailable"):
+        await store.request_resource(
+            pool, role="sandbox", request_fingerprint="c" * 64,
+            image_ref=pool.image_ref, policy_digest=definition.digest(), deadline=None,
+        )
+    async with get_session_factory()() as session, session.begin():
+        run = SimpleNamespace(id=str(uuid.uuid4()), project_id="project", user_id="user", assigned_resource_id=None)
+        with pytest.raises(ResourceUnavailable, match="sandbox_pool_full"):
+            await store.assign_sandbox(
+                session, run=run, config=config, deadline_at=datetime.now(UTC) + timedelta(minutes=5),
+                order=LockOrder(), pool_name=pool.name,
+            )
+    assert await store.occupancy(pool.id) == 0
+
+
+async def test_pending_sync_orders_admission_after_locked_row_update(pool, monkeypatch):
+    config = _drover_pending_config(pool)
+    monkeypatch.setattr(store, "get_settings", lambda: SimpleNamespace(runtime_config=config))
+    locked, release = asyncio.Event(), asyncio.Event()
+    checks = 0
+
+    async def leader_check():
+        nonlocal checks
+        checks += 1
+        if checks == 2:
+            locked.set()
+            await release.wait()
+
+    task = asyncio.create_task(store.sync_pools(config, leader_check=leader_check))
+    admission = None
+    try:
+        await asyncio.wait_for(locked.wait(), 3)
+        admission = asyncio.create_task(store.request_resource(
+            pool, role="sandbox", request_fingerprint="c" * 64,
+            image_ref=pool.image_ref, policy_digest="b" * 64, deadline=None,
+        ))
+        await asyncio.sleep(0.03)
+        assert not admission.done()
+        release.set()
+        [pending] = await task
+        assert not pending.enabled
+        with pytest.raises(ResourceUnavailable, match="pool_unavailable"):
+            await admission
+        assert await store.occupancy(pool.id) == 0
+    finally:
+        release.set()
+        await asyncio.gather(task, *([admission] if admission is not None else []), return_exceptions=True)
+
+
+async def test_pending_journal_requires_registered_controller_intent(pool, monkeypatch):
+    from lumen.models.chat_infrastructure import ChatEnvironmentGeneration, ChatRuntimeEnvironment
+    from lumen.services.infrastructure import generation_journal as journal
+
+    config = _drover_pending_config(pool)
+    settings = SimpleNamespace(runtime_config=config)
+    monkeypatch.setattr(store, "get_settings", lambda: settings)
+    [pending] = await store.sync_pools(config, leader_check=_current_fixture_leader)
+    claimed, fence = await store.claim_pool_lease(pool.id, "pending-controller", 30, managed_pending=True)
+    try:
+        row = await journal.prepare(
+            pool.id, "pending-controller", fence, generation=1,
+            intent_digest="b" * 64, owner_project_id="service-project",
+        )
+        assert not claimed.enabled and row.state == "prepared"
+        assert await journal.mark_submitting(pool.id, 1, "pending-controller", fence)
+        assert await journal.defer_unsubmitted(pool.id, 1, "pending-controller", fence)
+        config.drover = None
+        with pytest.raises(journal.GenerationJournalError, match="pool_unavailable"):
+            await journal.mark_submitting(pool.id, 1, "pending-controller", fence)
+        assert (await journal.get_generation(pool.id, 1)).state == "prepared"
+        assert not pending.enabled
+    finally:
+        async with get_session_factory()() as session, session.begin():
+            await session.execute(delete(ChatEnvironmentGeneration).where(
+                ChatEnvironmentGeneration.deployment_id == pool.deployment_id,
+                ChatEnvironmentGeneration.pool_name == pool.name,
+            ))
+            await session.execute(delete(ChatRuntimeEnvironment).where(ChatRuntimeEnvironment.pool_id == pool.id))
+
+
+@pytest.mark.parametrize("resource_state", ["requested", "unknown", "ready", "draining", "deleting", "failed"])
+async def test_static_pool_managed_cutover_preserves_drain_only_identity(pool, monkeypatch, resource_state):
+    old_config = _drover_pending_config(pool, static_profile=True, actual_intent=False)
+    old_config.drover_managed_pools = ()
+    settings = SimpleNamespace(runtime_config=old_config)
+    monkeypatch.setattr(store, "get_settings", lambda: settings)
+    factory = get_session_factory()
+    async with factory() as session, session.begin():
+        row = await session.get(ChatRuntimePool, pool.id)
+        row.role, row.backend = "sandbox", "kubernetes"
+        row.cluster_profile_id, row.namespace = "pending-cluster", "old-static-namespace"
+        row.profile_digest = old_config.pools[0].digest()
+    resource = await store.request_resource(
+        pool, role="sandbox", request_fingerprint="c" * 64,
+        image_ref=pool.image_ref, policy_digest=pool.profile_digest, deadline=None,
+    )
+    _, fence = await store.claim_pool_lease(pool.id, "static-controller", 30)
+    async with factory() as session, session.begin():
+        (await session.get(ChatRuntimeResource, resource.id)).observed_state = resource_state
+        before = await session.get(ChatRuntimePool, pool.id)
+        original = (before.cluster_profile_id, before.namespace, before.profile_digest,
+                    before.reconcile_lease_owner, before.reconcile_fence)
+    settings.runtime_config = _drover_pending_config(pool, static_profile=True)
+    [draining] = await store.sync_pools(settings.runtime_config, leader_check=_current_fixture_leader)
+    assert not draining.enabled
+    async with factory() as session, session.begin():
+        retained = await session.get(ChatRuntimePool, pool.id)
+        assert not retained.enabled
+        assert (retained.cluster_profile_id, retained.namespace, retained.profile_digest,
+                retained.reconcile_lease_owner, retained.reconcile_fence) == original
+        assert (await session.get(ChatRuntimeResource, resource.id)).observed_state == resource_state
+    assert await store.pool_lease_owned(pool.id, "static-controller", fence)
+    assert await store.release_pool_lease(pool.id, "static-controller", fence)
+    claimed, next_fence = await store.claim_pool_lease(
+        pool.id, "drain-controller", 30, managed_pending=True,
+    )
+    assert next_fence > fence and not claimed.enabled
+    from lumen.services.infrastructure import generation_journal as journal
+    with pytest.raises(journal.GenerationJournalError, match="static_pool_drain_required"):
+        await journal.prepare(
+            pool.id, "drain-controller", next_fence, generation=1,
+            intent_digest="b" * 64, owner_project_id="service-project",
+        )
+
+
+async def test_deferred_managed_conversion_keeps_unrelated_pool_publishable(pool, monkeypatch):
+    config = _drover_pending_config(pool, static_profile=True)
+    unrelated = config.pools[0].model_copy(update={"name": "unrelated", "image": "registry.example/unrelated:v2"})
+    config.pools = (*config.pools, unrelated)
+    monkeypatch.setattr(store, "get_settings", lambda: SimpleNamespace(runtime_config=config))
+    unrelated_id = str(uuid.uuid4())
+    factory = get_session_factory()
+    async with factory() as session, session.begin():
+        managed = await session.get(ChatRuntimePool, pool.id)
+        managed.role, managed.backend = "sandbox", "kubernetes"
+        managed.cluster_profile_id, managed.namespace = "old-static-cluster", "old-static-namespace"
+        session.add(ChatRuntimePool(
+            id=unrelated_id, deployment_id=pool.deployment_id, name=unrelated.name,
+            role="sandbox", backend="kubernetes", enabled=True, image_ref="registry.example/unrelated:v1",
+            profile_digest="d" * 64, min_replicas=0, max_replicas=4,
+            cluster_profile_id="pending-cluster", namespace="old-static-namespace",
+        ))
+        session.add(ChatRuntimeResource(
+            id=str(uuid.uuid4()), pool_id=pool.id, generation=1, role="sandbox", backend="kubernetes",
+            desired_state="requested", observed_state="unknown", request_fingerprint="e" * 64,
+            cluster_profile_id="old-static-cluster", namespace="old-static-namespace",
+            image_ref=pool.image_ref, policy_digest=pool.profile_digest,
+        ))
+    try:
+        [publishable] = await store.sync_pools(config, leader_check=_current_fixture_leader)
+        assert publishable.id == unrelated_id
+        assert publishable.enabled and publishable.profile_digest == unrelated.digest()
+        assert publishable.image_ref == unrelated.image
+        assert publishable.desired_revision == 2
+        async with factory() as session:
+            retained = await session.get(ChatRuntimePool, pool.id)
+            assert not retained.enabled
+            assert retained.cluster_profile_id == "old-static-cluster"
+            assert retained.namespace == "old-static-namespace"
+            assert retained.profile_digest == pool.profile_digest
+    finally:
+        async with factory() as session, session.begin():
+            await session.execute(delete(ChatRuntimePool).where(ChatRuntimePool.id == unrelated_id))

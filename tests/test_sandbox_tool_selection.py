@@ -91,6 +91,17 @@ def test_ambiguous_manifest_names_never_choose_arbitrary_pool(selected_runtime):
         sandbox_selection.freeze_selection(["browser_snapshot"], config=runtime.model_copy(update={"pools": (*runtime.pools, twin)}))
 
 
+def test_drover_managed_pool_is_not_selectable_until_activation(selected_runtime):
+    runtime = selected_runtime.runtime
+    managed = runtime.model_copy(update={"drover_managed_pools": ("browser",)})
+    with pytest.raises(sandbox_selection.SandboxSelectionError, match="sandbox_tool_unavailable"):
+        sandbox_selection.freeze_selection(["browser_snapshot"], config=managed)
+    # A pre-existing selection of that pool no longer validates either.
+    frozen = sandbox_selection.freeze_selection(["browser_snapshot"], config=runtime)
+    with pytest.raises(sandbox_selection.SandboxSelectionError, match="sandbox_tool_unavailable"):
+        sandbox_selection.validate_selection(frozen, config=managed)
+
+
 def test_admission_checks_selection_and_protocol_before_resources(selected_runtime, monkeypatch):
     frozen = sandbox_selection.freeze_selection(["browser_snapshot"])
     payload = {"features": {"tool_policy": {"enabled_sandbox_tools": ["browser_snapshot"]}}}

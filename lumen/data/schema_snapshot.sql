@@ -475,6 +475,29 @@ CREATE TABLE `chat_delegation_groups` (
   CONSTRAINT `fk_delegation_group_parent` FOREIGN KEY (`parent_run_id`) REFERENCES `chat_runs` (`id`)
 ) ENGINE=InnoDB;
 
+CREATE TABLE `chat_environment_generations` (
+  `deployment_id` varchar(64) NOT NULL,
+  `pool_name` varchar(64) NOT NULL,
+  `generation` int NOT NULL,
+  `intent_digest` char(64) NOT NULL,
+  `idempotency_key` char(36) NOT NULL,
+  `owner_project_id` varchar(64) NOT NULL,
+  `state` varchar(20) NOT NULL DEFAULT 'prepared',
+  `cluster_id` varchar(190) DEFAULT NULL,
+  `operation_id` varchar(190) DEFAULT NULL,
+  `submitting_fence` bigint DEFAULT NULL,
+  `submitted_at` datetime(6) DEFAULT NULL,
+  `observed_at` datetime(6) DEFAULT NULL,
+  `created_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  `updated_at` datetime(6) NOT NULL DEFAULT current_timestamp(6) ON UPDATE current_timestamp(6),
+  PRIMARY KEY (`deployment_id`,`pool_name`,`generation`),
+  UNIQUE KEY `uq_environment_generation_key` (`deployment_id`,`pool_name`,`idempotency_key`),
+  CONSTRAINT `fk_environment_generation_environment` FOREIGN KEY (`deployment_id`, `pool_name`) REFERENCES `chat_runtime_environments` (`deployment_id`, `pool_name`),
+  CONSTRAINT `ck_environment_generation_number` CHECK (`generation` > 0),
+  CONSTRAINT `ck_environment_generation_fence` CHECK (`submitting_fence` is null or `submitting_fence` > 0),
+  CONSTRAINT `ck_environment_generation_state` CHECK (`state` in ('prepared','submitting','observing','qualified','active','draining','deleted','failed','unknown'))
+) ENGINE=InnoDB;
+
 CREATE TABLE `chat_extension_archives` (
   `id` bigint NOT NULL AUTO_INCREMENT,
   `kind` varchar(10) NOT NULL,
@@ -1147,6 +1170,21 @@ CREATE TABLE `chat_runs` (
   CONSTRAINT `chat_runs_ibfk_5` FOREIGN KEY (`parent_run_id`) REFERENCES `chat_runs` (`id`),
   CONSTRAINT `chat_runs_ibfk_6` FOREIGN KEY (`root_run_id`) REFERENCES `chat_runs` (`id`),
   CONSTRAINT `ck_chat_runs_workload_class` CHECK (`workload_class` in ('online_text','online_media','batch','realtime'))
+) ENGINE=InnoDB;
+
+CREATE TABLE `chat_runtime_environments` (
+  `deployment_id` varchar(64) NOT NULL,
+  `pool_name` varchar(64) NOT NULL,
+  `pool_id` char(36) NOT NULL,
+  `active_generation` int DEFAULT NULL,
+  `owner_fence` bigint NOT NULL DEFAULT 0,
+  `created_at` datetime(6) NOT NULL DEFAULT current_timestamp(6),
+  `updated_at` datetime(6) NOT NULL DEFAULT current_timestamp(6) ON UPDATE current_timestamp(6),
+  PRIMARY KEY (`deployment_id`,`pool_name`),
+  UNIQUE KEY `uq_runtime_environment_pool` (`pool_id`),
+  CONSTRAINT `fk_runtime_environment_pool` FOREIGN KEY (`pool_id`) REFERENCES `chat_runtime_pools` (`id`),
+  CONSTRAINT `ck_runtime_environment_fence` CHECK (`owner_fence` >= 0),
+  CONSTRAINT `ck_runtime_environment_active` CHECK (`active_generation` is null or `active_generation` > 0)
 ) ENGINE=InnoDB;
 
 CREATE TABLE `chat_runtime_pools` (

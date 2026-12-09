@@ -127,6 +127,12 @@
     lumen_precheck_input:
       runtime_enabled: "{{ lumen_runtime_enabled | bool }}"
       runtime_config: "{{ lumen_runtime_config }}"
+      controller_enabled: "{{ enable_lumen_controller | bool }}"
+      controller_secrets_dir: "{{ lumen_controller_secrets_dir }}"
+      service_volumes:
+        lumen-api: "{{ lumen_services['lumen-api'].volumes }}"
+        lumen-worker: "{{ lumen_services['lumen-worker'].volumes }}"
+        lumen-controller: "{{ lumen_services['lumen-controller'].volumes }}"
       worker_enabled: "{{ enable_lumen_worker | bool }}"
       ca_expiry_margin_seconds: "{{ lumen_runtime_ca_expiry_margin_seconds }}"
       glance_image_evidence: "{{ lumen_runtime_glance_image_evidence }}"

@@ -12,6 +12,16 @@
   register: lumen_config_stat
   when: inventory_hostname in groups['lumen']
 
+- name: Start | Stat controller-only Drover config file
+  become: true
+  ansible.builtin.stat:
+    path: "{{ lumen_config_dir }}/controller-lumen.conf"
+  register: lumen_controller_config_stat
+  when:
+    - inventory_hostname in groups['lumen']
+    - lumen_runtime_enabled | bool
+    - lumen_runtime_config.get('drover') is not none
+
 - name: Start | Start Lumen containers
   become: true
   community.docker.docker_container:
@@ -30,7 +40,7 @@
     labels:
       kolla_version: "2025.2"
       service: lumen
-      config_hash: "{{ lumen_config_stat.stat.checksum | default('') }}"
+      config_hash: "{{ (lumen_controller_config_stat.stat.checksum if item.key == 'lumen-controller' and lumen_runtime_enabled | bool and lumen_runtime_config.get('drover') is not none else lumen_config_stat.stat.checksum) | default('') }}"
   no_log: true
   loop: "{{ lumen_services | dict2items }}"
   when:
