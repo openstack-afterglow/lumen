@@ -147,6 +147,7 @@ class LlmModel(Base):
     model_kind: Mapped[str] = mapped_column(VARCHAR(16), nullable=False, default="text", server_default="text")
     media_pricing: Mapped[dict | None] = mapped_column(JSON)
     is_active: Mapped[bool] = mapped_column(BOOLEAN, nullable=False, default=True)
+    # Migration 041 columns, superseded by chat_model_tier_members; unused by the application.
     recommend_rank: Mapped[int | None] = mapped_column(INT)
     fallback_group: Mapped[str | None] = mapped_column(VARCHAR(64))
     is_default_chat: Mapped[bool] = mapped_column(BOOLEAN, nullable=False, server_default="0")
@@ -185,6 +186,40 @@ class LlmModel(Base):
         CheckConstraint("recommend_rank >= 1", name="chk_llm_models_recommend_rank"),
         UniqueConstraint("recommend_rank", name="uq_llm_models_recommend_rank"),
         UniqueConstraint("default_chat_slot", name="uq_llm_models_default_chat"),
+    )
+
+
+class ChatModelTierMember(Base):
+    """One position of an administrator-defined tier chain; position 1 is the tier's primary model."""
+
+    __tablename__ = "chat_model_tier_members"
+
+    tier: Mapped[str] = mapped_column(VARCHAR(8), primary_key=True)
+    position: Mapped[int] = mapped_column(INT, primary_key=True, autoincrement=False)
+    model_id: Mapped[int] = mapped_column(BIGINT, ForeignKey("llm_models.id", ondelete="CASCADE"), nullable=False)
+
+    __table_args__ = (
+        UniqueConstraint("tier", "model_id", name="uq_chat_model_tier_member"),
+        Index("idx_chat_model_tier_model", "model_id"),
+        CheckConstraint("tier IN ('exp', 'slow', 'default', 'smol')", name="ck_chat_model_tier_name"),
+        CheckConstraint("position >= 1", name="ck_chat_model_tier_position"),
+    )
+
+
+class ChatModelRoleDefault(Base):
+    """Default model for one non-chat role (search, image, tts, stt, realtime, embedding, decision)."""
+
+    __tablename__ = "chat_model_role_defaults"
+
+    role: Mapped[str] = mapped_column(VARCHAR(16), primary_key=True)
+    model_id: Mapped[int] = mapped_column(BIGINT, ForeignKey("llm_models.id", ondelete="CASCADE"), nullable=False)
+
+    __table_args__ = (
+        Index("idx_chat_model_role_default_model", "model_id"),
+        CheckConstraint(
+            "role IN ('search', 'image', 'tts', 'stt', 'realtime', 'embedding', 'decision')",
+            name="ck_chat_model_role_name",
+        ),
     )
 
 

@@ -70,9 +70,9 @@ The migration manifest and ORM contract passed locally. The history projection h
 
 `test-defined`: `test_afterglow_raw_path_signature_matches_bff_fixed_vector` consumes the same fixed synthetic signature as the Afterglow signer test. It distinguishes the percent-encoded raw path from its decoded path and includes both project headers. The earlier Vault and merged-candidate receipts above do not cover this verifier case.
 
-## Chat model recommendations (migration 041)
+## Chat model tiers (migration 043)
 
-`test-passed`: 804 focused cases on disposable MariaDB 10.11 and Redis 7. The slice covers the admin GET/PUT lifecycle and database constraints, public catalog fields, ranked fallback on a pre-output 503, refusal after assistant/tool output, inactive and cross-group exclusion, original error on exhaustion, actual model price and attribution, and restart fencing for a completed or unresolved substitute. Transport tests distinguish attested connection failures from unclassified/policy stream failures. The ledger schema snapshot and scoped Ruff also passed. Provider responses and Keystone are synthetic; no live provider, Afterglow browser, or deployment check ran.
+`test-passed` on disposable MariaDB 10.11 and Redis 7 (`tests/integration/test_chat_model_tiers.py`): the admin GET/PUT lifecycle with atomic replacement, validation of tier shape, duplicates, inactive/non-text members, the 16-model bound and role-default kinds (including the search capability), cascade removal when a model is deleted, public catalog `tiers`/`role_defaults`, tier-ordered fallback on a pre-output 503, refusal after assistant/tool output, inactive and cross-tier exclusion, original error on exhaustion, actual model price and attribution, and restart fencing for a completed or unresolved substitute. SQLite catalog fixtures create the two new tables. The ledger schema snapshot was regenerated. Provider responses and Keystone are synthetic.
 
 ## Lumen 0.6.20 — 발행·운영 배포·OpenAI 유료 확인
 

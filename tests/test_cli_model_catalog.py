@@ -19,7 +19,14 @@ from sqlalchemy.pool import StaticPool
 
 from lumen.auth import get_principal
 from lumen.main import app
-from lumen.models.chat_db import LlmModel, LlmProvider, LlmProviderAccount, LlmProviderCredential
+from lumen.models.chat_db import (
+    ChatModelRoleDefault,
+    ChatModelTierMember,
+    LlmModel,
+    LlmProvider,
+    LlmProviderAccount,
+    LlmProviderCredential,
+)
 from lumen.service_authority import SERVICE_CAPABILITIES
 from lumen.services import completion_api as core
 from lumen.services import provider_client
@@ -68,6 +75,8 @@ def catalog(monkeypatch):
     LlmProviderAccount.__table__.create(engine)
     LlmProviderCredential.__table__.create(engine)
     LlmModel.__table__.create(engine)
+    ChatModelTierMember.__table__.create(engine)
+    ChatModelRoleDefault.__table__.create(engine)
     sync_factory = sessionmaker(engine, expire_on_commit=False)
     providers = [
         dict(id=1, name="OpenAI Direct", provider_type="openai", api_provider="openai", sort_order=1),

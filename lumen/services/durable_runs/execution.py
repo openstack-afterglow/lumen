@@ -1593,8 +1593,10 @@ class _DurableExecutionHooks:
                 snapshot = candidate.capability_snapshot or {}
                 if replacement is not None:
                     resolved_replacement = await ps.resolve_model_snapshot(replacement["route"])
-                    if resolved_replacement is None or resolved_replacement.get("fallback_group") != snapshot.get(
-                        "fallback_group",
+                    if (
+                        resolved_replacement is None
+                        or snapshot.get("fallback_tier") is None
+                        or not await ps.model_in_tier(snapshot["fallback_tier"], resolved_replacement["model_id"])
                     ):
                         return {"_boundary_abort": replacement["original_error"], "_fallback_terminal": True}
                 if endpoint == "context_compaction":
@@ -1890,8 +1892,8 @@ class _DurableExecutionHooks:
             run = await session.get(ChatRun, self.run_id)
             _require_owned_running_lease(run, self.owner)
             snapshot = run.capability_snapshot or {}
-            group = snapshot.get("fallback_group")
-            if group is None or run.cancel_requested_at is not None:
+            tier = snapshot.get("fallback_tier")
+            if tier is None or run.cancel_requested_at is not None:
                 return None
             payload = _payload(run)
             current = replacement["route"] if replacement is not None else snapshot
@@ -1903,7 +1905,7 @@ class _DurableExecutionHooks:
             )
             if reason is not None:
                 routes = await ps.resolve_fallback_models(
-                    group, exclude=tried, required_capabilities=tuple(current["provider_auth"]["required_capabilities"]),
+                    tier, exclude=tried, required_capabilities=tuple(current["provider_auth"]["required_capabilities"]),
                 )
                 required = set(native_run_scopes(payload, agent_id=run.agent_id))
                 required.update(snapshot.get("required_scopes") or ())

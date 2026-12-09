@@ -388,8 +388,8 @@ def _run_snapshots(
             for purpose, route in (feature_routes or {}).items()
         },
     }
-    if resolved.get("fallback_group") is not None:
-        capability_snapshot["fallback_group"] = resolved["fallback_group"]
+    if resolved.get("fallback_tier") is not None:
+        capability_snapshot["fallback_tier"] = resolved["fallback_tier"]
     pricing_snapshot = {
         "input_price_per_token": str(resolved["input_price_per_token"]),
         "output_price_per_token": str(resolved["output_price_per_token"]),
@@ -605,6 +605,33 @@ async def _resolve_run_model(
     ):
         raise HTTPException(status_code=422, detail="model_selection_mismatch")
     return route
+
+
+async def _resolve_tiered_model(
+    model_name: str | None, model_row_id: int | None, agent: dict | None, tier: str | None,
+) -> dict:
+    """Resolve the run model; a tier supplies the primary when no model is named and always the fallback chain."""
+    if tier is None:
+        return await _resolve_run_model(model_name, model_row_id, agent)
+    names_model = model_name is not None or model_row_id is not None or any(
+        (agent or {}).get(key) is not None for key in ("model_row_id", "model_name")
+    )
+    if not names_model:
+        try:
+            primary = await ps.resolve_tier_primary(tier)
+        except errors.ChatStorageUnavailable as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        if primary is None:
+            raise HTTPException(status_code=409, detail="model_tier_unavailable")
+        return {**primary, "fallback_tier": tier}
+    resolved = await _resolve_run_model(model_name, model_row_id, agent)
+    try:
+        in_tier = await ps.model_in_tier(tier, resolved["model_id"])
+    except errors.ChatStorageUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    if not in_tier:
+        raise HTTPException(status_code=422, detail="model_tier_mismatch")
+    return {**resolved, "fallback_tier": tier}
 
 
 def _validated_reasoning_effort(value: str, resolved: dict) -> str:
@@ -1249,7 +1276,9 @@ async def prepare_context_input(
         if is_preview or is_context_operation
         else await _validate_agent_budget(agent_budget, execution_mode=execution_mode, project_id=project_id, agent=agent)
     )
-    resolved = await _resolve_run_model(model_id, model_row_id, agent if use_agent_model else None)
+    resolved = await _resolve_tiered_model(
+        model_id, model_row_id, agent if use_agent_model else None, features.model_tier,
+    )
     extension_selection = await _resolve_extension_selection(
         agent, features, user_id=user_id, project_id=project_id, token_info=token_info,
     )

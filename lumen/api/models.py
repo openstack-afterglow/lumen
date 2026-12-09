@@ -456,6 +456,11 @@ class ModelReorderRequest(BaseModel):
         return repository.validate_model_order(value)
 
 
+class ModelTierMembership(BaseModel):
+    tier: Literal["exp", "slow", "default", "smol"]
+    position: int
+
+
 class ModelResponse(BaseModel):
     id: int
     provider_id: int
@@ -478,9 +483,8 @@ class ModelResponse(BaseModel):
     sort_order: int = 0
     display_name: str | None
     is_active: bool
-    recommend_rank: int | None = None
-    fallback_group: str | None = None
-    is_default_chat: bool = False
+    tiers: list[ModelTierMembership] = Field(default_factory=list)
+    role_defaults: list[str] = Field(default_factory=list)
     is_title_model: bool = False
     is_memory_model: bool = False
     input_price_per_million: Decimal | None = None
@@ -880,19 +884,19 @@ async def get_native_catalog(provider_type: Literal["openai", "anthropic", "gemi
     return catalog_response(provider_type=provider_type)
 
 
-@router.get("/admin/model-recommendations")
-async def get_model_recommendations(response: Response):
+@router.get("/admin/model-tiers")
+async def get_model_tiers(response: Response):
     response.headers.update(_NO_STORE)
     try:
-        return await repository.get_model_recommendations()
+        return await repository.get_model_tiers()
     except errors.ChatStorageUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc), headers=_NO_STORE) from exc
 
 
-@router.put("/admin/model-recommendations", status_code=204)
-async def set_model_recommendations(payload: Annotated[object, Body()] = None):
+@router.put("/admin/model-tiers", status_code=204)
+async def set_model_tiers(payload: Annotated[object, Body()] = None):
     try:
-        await repository.set_model_recommendations(payload)
+        await repository.set_model_tiers(payload)
     except errors.ProviderValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc), headers=_NO_STORE) from exc
     except errors.ChatStorageUnavailable as exc:

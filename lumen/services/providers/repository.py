@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import re
 
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError, OperationalError
 
 from lumen.crypto import encrypt_llm_provider_billing_admin_key, encrypt_llm_provider_key
 from lumen.db import mark_db_unhealthy
-from lumen.models.chat_db import LlmModel, LlmProvider
+from lumen.models.chat_db import ChatModelRoleDefault, ChatModelTierMember, LlmModel, LlmProvider
 from lumen.services.provider_metadata import (
     NATIVE_PROVIDER_TYPES,
     direct_provider_route,
@@ -50,8 +50,9 @@ from .pricing import (
     decision_provider_supported,
     validate_media_override,
 )
-from .routing import _lock_mutable_route, _require_db
+from .routing import _lock_mutable_route, _require_db, resolve_model_by_id
 from .search_transport import _ENDPOINTS as _SEARCH_ENDPOINTS
+from .tiers import MAX_TIER_MODELS, MODEL_ROLES, MODEL_TIERS
 
 _AUTH_MODES = frozenset({"api_key", "chatgpt_device", "anthropic_subscription"})
 _MEDIA_PROVIDERS = frozenset({"openai", "gemini"})
@@ -628,50 +629,71 @@ async def list_models(*, active_only: bool = False) -> list[dict]:
                     api_key_configured=any(api_key_source(credential) is not None for account in provider.accounts for credential in account.credentials),
                     api_base=provider.api_base,
                 ))
+            memberships: dict[int, list[dict]] = {}
+            for member in (await session.execute(
+                select(ChatModelTierMember).order_by(ChatModelTierMember.tier, ChatModelTierMember.position)
+            )).scalars():
+                memberships.setdefault(member.model_id, []).append({"tier": member.tier, "position": member.position})
+            roles: dict[int, list[str]] = {}
+            for role_default in (await session.execute(select(ChatModelRoleDefault))).scalars():
+                roles.setdefault(role_default.model_id, []).append(role_default.role)
+            for public in public_models:
+                public["tiers"] = memberships.get(public["id"], [])
+                public["role_defaults"] = sorted(roles.get(public["id"], []))
             return public_models
     except OperationalError as exc:
         mark_db_unhealthy()
         raise ChatStorageUnavailable("chat DB 오류") from exc
 
 
-async def get_model_recommendations() -> dict:
+async def get_model_tiers() -> dict:
+    """Tier chains (primary first) and per-role default models."""
     factory = _require_db()
     try:
         async with factory() as session:
-            rows = (await session.execute(
-                select(LlmModel.id, LlmModel.recommend_rank, LlmModel.fallback_group, LlmModel.is_default_chat)
-                .where(LlmModel.recommend_rank.is_not(None))
-                .order_by(LlmModel.recommend_rank)
-            )).all()
-            return {
-                "items": [{"model_id": row.id, "rank": row.recommend_rank, "fallback_group": row.fallback_group}
-                          for row in rows],
-                "default_model_id": next((row.id for row in rows if row.is_default_chat), None),
-            }
+            tiers: dict[str, list[int]] = {tier: [] for tier in MODEL_TIERS}
+            for member in (await session.execute(
+                select(ChatModelTierMember).order_by(ChatModelTierMember.tier, ChatModelTierMember.position)
+            )).scalars():
+                tiers[member.tier].append(member.model_id)
+            roles: dict[str, int | None] = dict.fromkeys(MODEL_ROLES)
+            for role_default in (await session.execute(select(ChatModelRoleDefault))).scalars():
+                roles[role_default.role] = role_default.model_id
+            return {"tiers": tiers, "role_defaults": roles}
     except OperationalError as exc:
         mark_db_unhealthy()
         raise ChatStorageUnavailable("chat DB 오류") from exc
 
 
-async def set_model_recommendations(payload: object) -> None:
-    """Replace all ranks and the default under the catalog row locks."""
-    if not isinstance(payload, dict) or set(payload) != {"items", "default_model_id"}:
-        raise ProviderValidationError("items and default_model_id are required")
-    items, default_id = payload["items"], payload["default_model_id"]
-    if not isinstance(items, list) or len(items) > 16:
-        raise ProviderValidationError("items must be a list of at most 16 models")
-    groups: dict[int, str | None] = {}
-    for item in items:
-        if not isinstance(item, dict) or not {"model_id"} <= item.keys() <= {"model_id", "fallback_group"}:
-            raise ProviderValidationError("each item must specify model_id and optionally fallback_group")
-        model_id, group = item["model_id"], item.get("fallback_group")
-        if type(model_id) is not int or not 1 <= model_id <= 9223372036854775807 or model_id in groups:
-            raise ProviderValidationError("model_id must be a unique positive integer")
-        if group is not None and (not isinstance(group, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", group)):
-            raise ProviderValidationError("fallback_group must match [a-z0-9][a-z0-9_-]{0,63}")
-        groups[model_id] = group
-    if default_id is not None and (type(default_id) is not int or default_id not in groups):
-        raise ProviderValidationError("default_model_id must be null or identify an item")
+def _positive_model_id(value: object) -> int:
+    if type(value) is not int or not 1 <= value <= 9223372036854775807:
+        raise ProviderValidationError("model IDs must be positive integers")
+    return value
+
+
+async def set_model_tiers(payload: object) -> None:
+    """Atomically replace every tier chain and role default under the catalog row locks."""
+    if not isinstance(payload, dict) or set(payload) != {"tiers", "role_defaults"}:
+        raise ProviderValidationError("tiers and role_defaults are required")
+    raw_tiers, raw_roles = payload["tiers"], payload["role_defaults"]
+    if not isinstance(raw_tiers, dict) or set(raw_tiers) != set(MODEL_TIERS):
+        raise ProviderValidationError(f"tiers must contain exactly {', '.join(MODEL_TIERS)}")
+    if not isinstance(raw_roles, dict) or set(raw_roles) != set(MODEL_ROLES):
+        raise ProviderValidationError(f"role_defaults must contain exactly {', '.join(MODEL_ROLES)}")
+    tiers: dict[str, list[int]] = {}
+    for tier in MODEL_TIERS:
+        chain = raw_tiers[tier]
+        if not isinstance(chain, list) or len(chain) > MAX_TIER_MODELS:
+            raise ProviderValidationError(f"{tier} must be a list of at most {MAX_TIER_MODELS} models")
+        tiers[tier] = [_positive_model_id(item) for item in chain]
+        if len(set(tiers[tier])) != len(tiers[tier]):
+            raise ProviderValidationError(f"{tier} must not repeat a model")
+    roles = {role: (None if value is None else _positive_model_id(value)) for role, value in raw_roles.items()}
+    search_id = roles["search"]
+    if search_id is not None:
+        route = await resolve_model_by_id(search_id, model_kind="text")
+        if route is None or not (route.get("capabilities") or {}).get("web_search"):
+            raise ProviderValidationError("the search default must be an active text model with web search")
     factory = _require_db()
     try:
         async with factory() as session, session.begin():
@@ -679,17 +701,24 @@ async def set_model_recommendations(payload: object) -> None:
                 select(LlmModel.id, LlmModel.is_active, LlmModel.model_kind)
                 .order_by(LlmModel.id).with_for_update()
             )).all()
-            eligible = {row.id for row in rows if row.is_active and row.model_kind == "text"}
-            if groups.keys() - eligible:
-                raise ProviderValidationError("recommendations must identify active text models")
-            await session.execute(update(LlmModel).where(
-                LlmModel.recommend_rank.is_not(None) | LlmModel.fallback_group.is_not(None) | LlmModel.is_default_chat,
-            ).values(recommend_rank=None, fallback_group=None, is_default_chat=False, updated_at=LlmModel.updated_at))
-            for rank, (model_id, group) in enumerate(groups.items(), 1):
-                await session.execute(update(LlmModel).where(LlmModel.id == model_id).values(
-                    recommend_rank=rank, fallback_group=group, is_default_chat=model_id == default_id,
-                    updated_at=LlmModel.updated_at,
-                ))
+            active = {row.id: row.model_kind for row in rows if row.is_active}
+            for chain in tiers.values():
+                if any(active.get(model_id) != "text" for model_id in chain):
+                    raise ProviderValidationError("tier members must be active text models")
+            for role, model_id in roles.items():
+                expected = "text" if role == "search" else role
+                if model_id is not None and active.get(model_id) != expected:
+                    raise ProviderValidationError(f"the {role} default must be an active {expected} model")
+            await session.execute(delete(ChatModelTierMember))
+            await session.execute(delete(ChatModelRoleDefault))
+            session.add_all(
+                ChatModelTierMember(tier=tier, position=position, model_id=model_id)
+                for tier, chain in tiers.items() for position, model_id in enumerate(chain, 1)
+            )
+            session.add_all(
+                ChatModelRoleDefault(role=role, model_id=model_id)
+                for role, model_id in roles.items() if model_id is not None
+            )
     except OperationalError as exc:
         mark_db_unhealthy()
         raise ChatStorageUnavailable("chat DB 오류") from exc

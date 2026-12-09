@@ -1,4 +1,4 @@
-"""Model recommendation REST, durable provider boundaries, and prepaid accounting."""
+"""Model tier REST, durable provider boundaries, and prepaid accounting."""
 
 import json
 import os
@@ -8,14 +8,13 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import delete, select, update
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy import delete, select
 
 from lumen.crypto import encrypt_chat_content
 from lumen.db import close_db, get_session_factory, init_db
 from lumen.models.billing import DomainCreditLedger, DomainCreditPool
 from lumen.models.chat_contracts import ChatFeatureOptions
-from lumen.models.chat_db import ChatConversation, ChatMessage, ChatMessageGraph, LlmModel, LlmProvider, UserWallet
+from lumen.models.chat_db import ChatConversation, ChatMessage, ChatMessageGraph, LlmProvider, UserWallet
 from lumen.models.chat_infrastructure import ChatProjectAgentQuota
 from lumen.models.chat_runs import ChatModelCallReservation, ChatRun, ChatRunSegment
 from lumen.services import chat_admission, conversation_store, graph, inference_authority, provider_client
@@ -27,7 +26,7 @@ from lumen.services.run_store import replay_events
 from lumen.services.usage_breakdown import UsageBreakdown
 
 pytestmark = pytest.mark.integration
-_URL = "/v1/admin/model-recommendations"
+_URL = "/v1/admin/model-tiers"
 _MESSAGES = [{"role": "user", "content": "Synthetic input."}]
 
 
@@ -69,59 +68,66 @@ async def catalog(monkeypatch):
         await close_db()
 
 
-def _selection(*items, default=None):
-    return {"items": [{"model_id": model, "fallback_group": group} for model, group in items],
-            "default_model_id": default}
+def _tiers(*, exp=(), slow=(), default=(), smol=(), **roles):
+    return {
+        "tiers": {"exp": list(exp), "slow": list(slow), "default": list(default), "smol": list(smol)},
+        "role_defaults": {role: roles.get(role) for role in
+                          ("search", "image", "tts", "stt", "realtime", "embedding", "decision")},
+    }
 
 
-async def test_model_recommendation_endpoints_require_admin(non_admin_client):
+async def test_model_tier_endpoints_require_admin(non_admin_client):
     assert (await non_admin_client.get(_URL)).status_code == 403
-    assert (await non_admin_client.put(_URL, json=_selection())).status_code == 403
+    assert (await non_admin_client.put(_URL, json=_tiers())).status_code == 403
 
 
-async def test_admin_recommendations_replace_clear_and_project_catalog(catalog, admin_client):
+async def test_admin_tiers_replace_clear_and_project_catalog(catalog, admin_client):
     _, factory, rows = catalog
-    primary, spare = rows["primary"], rows["spare"]
-    selected = _selection((spare, "tier-b"), (primary, "tier-b"), default=primary)
+    primary, spare, later = rows["primary"], rows["spare"], rows["later"]
+    selected = _tiers(default=[spare, primary], exp=[primary, later], embedding=rows["embedding"])
     write = await admin_client.put(_URL, json=selected)
     assert (write.status_code, write.headers["cache-control"], write.content) == (204, "no-store", b"")
     read = await admin_client.get(_URL)
     assert read.headers["cache-control"] == "no-store"
-    assert read.json() == {**selected, "items": [{**r, "rank": i} for i, r in enumerate(selected["items"], 1)]}
-    for path in ("/v1/admin/models", "/v1/chat/models"):
+    assert read.json() == selected
+    for path in ("/v1/admin/models", "/v1/chat/models?model_kind=text"):
         response = await admin_client.get(path)
         models = {row["id"]: row for row in response.json()}
-        assert (models[primary]["recommend_rank"], models[primary]["is_default_chat"],
-                models[primary]["fallback_group"]) == (2, True, "tier-b")
-    for values, errno in (({"recommend_rank": 2}, 1062), ({"is_default_chat": True}, 1062),
-                          ({"recommend_rank": 0}, 4025)):
-        with pytest.raises(DBAPIError) as raised:
-            async with factory() as session, session.begin():
-                await session.execute(update(LlmModel).where(LlmModel.id == spare).values(**values))
-        assert raised.value.orig.args[0] == errno
+        assert models[primary]["tiers"] == [{"tier": "default", "position": 2}, {"tier": "exp", "position": 1}]
+        assert models[spare]["tiers"] == [{"tier": "default", "position": 1}]
+    embedding = {row["id"]: row for row in (await admin_client.get("/v1/admin/models")).json()}[rows["embedding"]]
+    assert embedding["role_defaults"] == ["embedding"] and embedding["tiers"] == []
     for invalid in (
-        _selection((primary, None), (primary, None)), _selection((primary, "Upper")),
-        _selection((rows["inactive"], None)), _selection((rows["embedding"], None)),
-        _selection((2**63 - 1, None)), _selection((primary, None), default=spare),
-        _selection(*((i, None) for i in range(17))),
+        _tiers(default=[primary, primary]),
+        _tiers(default=[rows["inactive"]]),
+        _tiers(default=[rows["embedding"]]),
+        _tiers(default=[2**63 - 1]),
+        _tiers(default=list(range(1, 18))),
+        _tiers(image=primary),
+        _tiers(embedding=primary),
+        _tiers(search=primary),
+        {"tiers": {"default": [primary]}, "role_defaults": {}},
+        {**_tiers(), "extra": 1},
     ):
         rejected = await admin_client.put(_URL, json=invalid)
         assert (rejected.status_code, rejected.headers["cache-control"]) == (400, "no-store")
         assert (await admin_client.get(_URL)).json() == read.json()
-    assert (await admin_client.put(_URL, json=_selection((primary, None)))).status_code == 204
-    async with factory() as session:
-        removed = await session.get(LlmModel, spare)
-        assert (removed.recommend_rank, removed.is_default_chat, removed.fallback_group) == (None, False, None)
-    assert (await admin_client.put(_URL, json=_selection())).status_code == 204
-    assert (await admin_client.get(_URL)).json() == _selection()
+    assert (await admin_client.put(_URL, json=_tiers(default=[primary]))).status_code == 204
+    assert (await admin_client.get(_URL)).json() == _tiers(default=[primary])
+    # Deleting a model removes it from every chain and default.
+    assert (await admin_client.put(_URL, json=_tiers(default=[primary, spare], smol=[spare]))).status_code == 204
+    await repository.delete_model(spare)
+    assert (await admin_client.get(_URL)).json() == _tiers(default=[primary])
+    assert (await admin_client.put(_URL, json=_tiers())).status_code == 204
+    assert (await admin_client.get(_URL)).json() == _tiers()
 
 
 async def _run(catalog, *, alternatives=("spare", "later"), paid=False):
     scope, factory, rows = catalog
-    await repository.set_model_recommendations(_selection(
-        (rows["foreign"], "other"), (rows["primary"], "tier"), *((rows[name], "tier") for name in alternatives),
+    await repository.set_model_tiers(_tiers(
+        exp=[rows["foreign"]], default=[rows["primary"], *(rows[name] for name in alternatives)],
     ))
-    route = await routing.resolve_model_by_id(rows["primary"])
+    route = {**await routing.resolve_model_by_id(rows["primary"]), "fallback_tier": "default"}
     features = ChatFeatureOptions().model_dump(mode="json", by_alias=True)
     payload = {"features": features, "max_tokens": 128, "reasoning_effort": "auto"}
     capability, pricing = chat_admission._run_snapshots(route, features)
@@ -202,7 +208,7 @@ async def test_fallback_is_ranked_committed_billed_and_replayed(catalog, monkeyp
     assert {item["model_name"] for item in components} == {"fixture-spare"}
     assert {item["metadata"]["model_id"] for item in components} == {rows["spare"]}
 
-    await repository.set_model_recommendations(_selection((rows["later"], "tier"), (rows["primary"], "tier")))
+    await repository.set_model_tiers(_tiers(default=[rows["later"], rows["primary"]]))
     assert any(e.get("text") == "replacement" for e in await _stream(catalog, run, paid=True))
     assert calls == ["fixture-primary", "fixture-spare"]
     assert len([event for event in await _events(factory, run_id) if event.type == "model_fallback"]) == 1
@@ -214,13 +220,13 @@ async def test_fallback_is_ranked_committed_billed_and_replayed(catalog, monkeyp
     ("partial_tool", ["primary"], "provider_result_unknown"),
     ("replacement_partial_text", ["primary", "spare"], "provider_upstream_outcome_unknown"),
     ("exhausted", ["primary", "spare", "later"], "provider_upstream_outcome_unknown"),
-    ("cross_group", ["primary"], "provider_upstream_outcome_unknown"),
+    ("cross_tier", ["primary"], "provider_upstream_outcome_unknown"),
 ])
-async def test_fallback_only_before_output_and_never_across_groups(
+async def test_fallback_only_before_output_and_never_across_tiers(
     catalog, monkeypatch, scenario, expected_models, expected_code,
 ):
     _, factory, _ = catalog
-    run = await _run(catalog, alternatives=() if scenario == "cross_group" else ("spare", "later"))
+    run = await _run(catalog, alternatives=() if scenario == "cross_tier" else ("spare", "later"))
     calls = []
 
     async def stream(**params):
@@ -285,9 +291,7 @@ async def test_restart_cannot_dispatch_started_replacement_again(catalog, monkey
         messages=_MESSAGES, tool_schemas=[],
     )
     await hooks.provider_started(round_index=0, attempt=2, replacement=decision["_fallback_next"])
-    await repository.set_model_recommendations(_selection(
-        (rows["primary"], "tier"), (rows["later"], "tier"), (rows["spare"], "tier"),
-    ))
+    await repository.set_model_tiers(_tiers(default=[rows["primary"], rows["later"], rows["spare"]]))
 
     async def never_send(**kwargs):
         pytest.fail(f"restart dispatched {kwargs['model']} after losing a started attempt")

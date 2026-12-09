@@ -9,6 +9,8 @@ from sqlalchemy import create_engine, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from lumen.models.chat_db import (
+    ChatModelRoleDefault,
+    ChatModelTierMember,
     ChatProviderUsage,
     ChatUsageLog,
     LlmModel,
@@ -89,6 +91,8 @@ def provider_db(monkeypatch):
     engine = create_engine("sqlite:///:memory:")
     LlmProvider.__table__.create(engine)
     LlmModel.__table__.create(engine)
+    ChatModelTierMember.__table__.create(engine)
+    ChatModelRoleDefault.__table__.create(engine)
     LlmProviderAccount.__table__.create(engine)
     LlmProviderCredential.__table__.create(engine)
     ChatUsageLog.__table__.create(engine)

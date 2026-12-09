@@ -9,7 +9,14 @@ import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 
-from lumen.models.chat_db import LlmModel, LlmProvider, LlmProviderAccount, LlmProviderCredential
+from lumen.models.chat_db import (
+    ChatModelRoleDefault,
+    ChatModelTierMember,
+    LlmModel,
+    LlmProvider,
+    LlmProviderAccount,
+    LlmProviderCredential,
+)
 from lumen.scripts import seed_providers as seeder
 from lumen.services.providers import repository
 from lumen.services.providers.errors import ProviderValidationError
@@ -72,6 +79,8 @@ def db(monkeypatch: pytest.MonkeyPatch):
     engine = create_engine("sqlite:///:memory:")
     LlmProvider.__table__.create(engine)
     LlmModel.__table__.create(engine)
+    ChatModelTierMember.__table__.create(engine)
+    ChatModelRoleDefault.__table__.create(engine)
     LlmProviderAccount.__table__.create(engine)
     LlmProviderCredential.__table__.create(engine)
     with engine.begin() as connection:

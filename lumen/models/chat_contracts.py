@@ -507,6 +507,9 @@ class ChatFeatureOptions(_StrictModel):
     image_output: ImageOutputOptions | None = None
     audio_output: AudioOutputOptions | None = None
     video_output: VideoOutputOptions | None = None
+    # Administrator tier (exp, slow, default, smol): selects the tier's primary model when no model is named and
+    # makes the rest of that chain the pre-output fallback for this run.
+    model_tier: Literal["exp", "slow", "default", "smol"] | None = None
 
     @model_validator(mode="after")
     def validate_output_options(self) -> ChatFeatureOptions:
@@ -587,8 +590,9 @@ class _CompletionSelectionRequest(_ChatModelSelectionRequest):
 
     @model_validator(mode="after")
     def validate_execution_mode(self) -> _CompletionSelectionRequest:
-        if self.model_id is None and self.model_row_id is None and self.agent_id is None:
-            raise ValueError("model_id, model_row_id or agent_id is required")
+        if (self.model_id is None and self.model_row_id is None and self.agent_id is None
+                and self.features.model_tier is None):
+            raise ValueError("model_id, model_row_id, agent_id or features.model_tier is required")
         if self.execution_mode == "chat" and (
             self.code_workspace_id is not None or self.features.tool_policy.workspace_write_mode != "ask"
         ):
