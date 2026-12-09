@@ -6,7 +6,7 @@ Lumen은 owned provider transport(`provider_client` + private Bifrost converter)
 
 - Repository: https://github.com/openstack-afterglow/lumen
 - 분석 기준: `dev` branch, 현재 working tree source와 설정
-- 버전: package/runtime/lock/Kolla image default는 `0.6.23`(모델 등급 `exp`/`slow`/`default`/`smol`과 omp식 fallback 체인·역할별 기본 모델, 네이티브 모델 목록 2026-12-09.1, 휴면 Drover 통합; 릴리스 준비, 발행·배포 수신증은 `docs/testing.md`에 기록)이다. 현재 운영 버전은 `0.6.22`이며 DMS Lab 컨트롤러 3대에 배포되어 있다. 0.6.23은 additive migration 042·043을 추가하며 schema-first 전환(drain → backup → migrate → 호환 writer 시작)과 혼합 writer 금지 조건을 따른다. 모델 등급 API는 0.6.22의 모델 추천 API를 대체하므로 Afterglow 1.36.1과 함께 배포한다. 선택 도구 sandbox runtime과 Drover 활성화는 끈 상태다.
+- 버전: package/runtime/lock/Kolla image default는 `0.6.23`(모델 등급 `exp`/`slow`/`default`/`smol`과 omp식 fallback 체인·역할별 기본 모델, 네이티브 모델 목록 2026-12-09.1, 휴면 Drover 통합)이다. 불변 tag `0.6.23`(`176242be`)을 2026-12-09 DMS Lab 컨트롤러 3대에 배포했다. 운영 수신증은 `docs/testing.md`에 기록한다. 0.6.23은 additive migration 042·043을 추가했으며 schema-first 전환(drain → backup → migrate → 호환 writer 시작)과 혼합 writer 금지 조건을 따랐다. 모델 등급 API는 0.6.22의 모델 추천 API를 대체하므로 Afterglow 1.36.1과 함께 배포한다. 선택 도구 sandbox runtime과 Drover 활성화는 끈 상태다.
 - 주요 실행 단위: FastAPI API(`lumen/main.py`), durable worker(`lumen/worker.py`), migration CLI(`lumen/scripts/migrate.py`), migration 이후 provider bootstrap CLI(`lumen/scripts/seed_providers.py`), 독립 `lumen-sdk`, 선택적 local Console(`lumen_console/`)
 
 짧게 말하면 대부분의 HTTP route는 인증·scope·입력 검증과 journal 조회만 담당하고, `chat_admission`이 실행에 필요한 권한·context·provider/model·extension snapshot을 고정한다. `durable_runs`가 MariaDB transaction으로 intent/run/event를 기록하고, worker가 lease를 획득해 provider·tool을 실행한다. Redis는 일반 run wakeup 최적화지만 realtime 한 번 쓰는 connect ticket에는 필수다. Realtime 예외는 API WebSocket process가 직접 lease를 소유하며 양방향 provider audio를 relay/정산한다.
@@ -694,8 +694,8 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 {
   "schema_version": 1,
   "source_sha256": "2aecde7116898f2d254c1b8124ecc99d1876764926a57ff84cb1b67a9f766d5e",
-  "reviewed_at": "2026-12-09T17:45:33Z",
-  "summary": "Release 0.6.23: model tiers (043), native catalog 2026-12-09.1, dormant Drover (042); version, CHANGELOG and Kolla tag bump"
+  "reviewed_at": "2026-12-09T18:38:41Z",
+  "summary": "0.6.23 rollout receipt: publication, operator cutover, migrations 042/043, verification limits"
 }
 ```
 <!-- architecture-review:end -->
