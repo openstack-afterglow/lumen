@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.6.23 — 2026-12-10 (published; deployment receipt in docs/testing.md)
+
+- **릴리스 / Release:** Afterglow 1.36.1과 함께 발행·배포한다. additive migration 042(Drover 저널)와 043(모델 등급)을 적용하며 제거되는 DB 객체는 없다. / Released and deployed together with Afterglow 1.36.1. Applies additive migrations 042 (Drover journal) and 043 (model tiers); no DB object is removed.
+- **제거 / Removals:** `/v1/admin/model-recommendations`와 모델 응답의 `recommend_rank`·`is_default_chat`·`fallback_group`(0.6.22)을 `tiers`·`role_defaults`로 대체했다. Afterglow 1.36.0의 추천 화면은 호환되지 않는다. / Replaced the 0.6.22 `/v1/admin/model-recommendations` endpoint and the models' `recommend_rank`, `is_default_chat` and `fallback_group` fields with `tiers` and `role_defaults`; the Afterglow 1.36.0 recommendation UI is not compatible.
 
 - **한국어 — 모델 등급(043):** 관리자가 `exp`(전문)·`slow`(고급)·`default`(기본)·`smol`(소형) 네 등급을 각각 순서 있는 fallback 체인으로 설정한다(`GET/PUT /v1/admin/model-tiers`). 체인의 첫 모델이 등급의 기본 모델이고 나머지는 출력 시작 전 실행 오류에서 차례로 쓰는 fallback이며, 한 모델이 여러 등급에 들어갈 수 있다. 검색·이미지·TTS·STT·실시간·임베딩·결정 역할마다 해당 종류의 기본 모델 하나를 지정한다. 요청은 `features.model_tier`로 등급을 고르고 모델 이름을 생략하면 등급의 첫 사용 가능한 모델을 쓴다. 0.6.22의 `/v1/admin/model-recommendations`와 모델의 `recommend_rank`·`fallback_group`·`is_default_chat` 응답 필드는 `tiers`·`role_defaults`로 대체한다.
 - **English — Model tiers (043):** Administrators configure four tiers, `exp` (specialist), `slow` (advanced), `default` and `smol` (small), each an ordered fallback chain (`GET/PUT /v1/admin/model-tiers`). The first model of a chain is the tier's primary and the rest are fallbacks used in order on a pre-output execution failure; a model may belong to several tiers. Each of the search, image, TTS, STT, realtime, embedding and decision roles gets one default model of the matching kind. A request selects a tier with `features.model_tier` and, when it names no model, uses the tier's first usable model. This replaces the 0.6.22 `/v1/admin/model-recommendations` endpoint and the models' `recommend_rank`, `fallback_group` and `is_default_chat` response fields with `tiers` and `role_defaults`. Migration 043 is additive; a 041 selection is carried into the default tier.
