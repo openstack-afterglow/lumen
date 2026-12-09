@@ -631,81 +631,126 @@ def _build_graph(params: dict, ctx: ToolContext):
             if not isinstance(prepared_messages, list) or not all(isinstance(item, dict) for item in prepared_messages):
                 raise RuntimeError("context preparation returned invalid messages")
             messages = prepared_messages
-        required_modalities = required_modalities_for_request(
-            params.get("token_rates") or {}, messages=messages
-        )
-        # A prior tool turn, approval or restart may have revoked a frozen skill.
-        # Do not send its instructions to another model call before rechecking.
         await boundary("revalidate_skills")
-
-        reasoning_effort = params.get("reasoning_effort")
+        # The hook owns durable replacement decisions. The graph owns the
+        # output barrier because it observes deltas before they reach the journal.
         attempt = 0
-
-        async def open_stream(effort):
-            nonlocal attempt
+        replacement = None
+        emit_error = None
+        while True:
             attempt += 1
+            dispatch = params
             replay_payload = await boundary(
                 "provider_started", round_index=round_index, attempt=attempt,
                 **({"messages": messages, "tool_schemas": schemas, "max_tokens": params.get("max_tokens")}
                    if getattr(hooks, "requires_credit_reservation", False) else {}),
+                **({"replacement": replacement} if replacement is not None else {}),
             )
+            if isinstance(replay_payload, dict) and "_fallback_next" in replay_payload:
+                replacement = replay_payload["_fallback_next"]
+                continue
             if _abort_code(replay_payload) is not None:
-                raise _BoundaryAbort(_abort_code(replay_payload))
-            if isinstance(replay_payload, dict):
-                return None, replay_payload
+                emit_error = replay_payload
+                break
+            if isinstance(replay_payload, dict) and "_fallback_dispatch" in replay_payload:
+                dispatch = {**params, **replay_payload["_fallback_dispatch"]}
+                replay_payload = None
+            if replay_payload is not None:
+                break
+
+            citations_by_url = {item["url"]: item for item in state.get("citations", []) if item.get("url")}
+            text_parts: list[str] = []
+            reasoning_parts: list[str] = []
+            tool_acc: dict[int, dict] = {}
+            final_usage = None
+            round_compaction_blocks: list[dict] = []
+            refusal_seen = False
+            provider_extra = {"capabilities_override": dispatch.get("capabilities_override") or {}}
+            if dispatch.get("response_format") is not None:
+                provider_extra["response_format"] = dispatch["response_format"]
+            if dispatch.get("native_compaction") is not None:
+                provider_extra["context_management"] = dispatch["native_compaction"]
             try:
-                provider_extra = {"capabilities_override": params.get("capabilities_override") or {}}
-                if params.get("response_format") is not None:
-                    provider_extra["response_format"] = params["response_format"]
-                # Native compaction uses the frozen absolute trigger only on
-                # routes that advertise support for this protocol feature.
-                if params.get("native_compaction") is not None:
-                    provider_extra["context_management"] = params["native_compaction"]
-                return (
-                    await provider_client.acompletion_stream(
-                        model=params["model"],
-                        messages=messages,
-                        tools=schemas,
-                        custom_llm_provider=params.get("custom_llm_provider"),
-                        api_base=params.get("api_base"),
-                        api_key=params.get("api_key"),
-                        provider_auth=params.get("provider_auth"),
-                        max_tokens=params.get("max_tokens"),
-                        temperature=params.get("temperature"),
-                        reasoning_effort=effort,
-                        native_web_search=params.get("native_web_search"),
-                        extra=provider_extra or None,
-                    ),
-                    None,
+                response = await provider_client.acompletion_stream(
+                    model=dispatch["model"], messages=messages, tools=schemas,
+                    custom_llm_provider=dispatch.get("custom_llm_provider"), api_base=dispatch.get("api_base"),
+                    api_key=dispatch.get("api_key"), provider_auth=dispatch.get("provider_auth"),
+                    max_tokens=dispatch.get("max_tokens"), temperature=dispatch.get("temperature"),
+                    reasoning_effort=dispatch.get("reasoning_effort"), native_web_search=dispatch.get("native_web_search"),
+                    extra=provider_extra,
                 )
-            except BaseException as exc:
-                logger.warning("provider stream initialization failed model=%s error_type=%s", params.get("model"), type(exc).__name__)
-                failure = await boundary("provider_failed", round_index=round_index, attempt=attempt)
-                if _abort_code(failure) is not None:
-                    raise _BoundaryAbort(_abort_code(failure))
+                async for chunk in response:
+                    delta = _delta(chunk)
+                    streamed_compaction = _compaction_blocks(chunk, delta)
+                    if streamed_compaction:
+                        round_compaction_blocks = streamed_compaction
+                    if delta is not None:
+                        reasoning = _delta_reasoning(delta)
+                        if reasoning:
+                            reasoning_parts.append(reasoning)
+                            writer({"type": "reasoning", "text": reasoning})
+                        content = _delta_content(delta)
+                        if content:
+                            text_parts.append(content)
+                            writer({"type": "token", "text": content})
+                        _accumulate_tool_calls(delta, tool_acc)
+                        refusal_seen = refusal_seen or bool(_get(delta, "refusal"))
+                    choices = _get(chunk, "choices") or ()
+                    refusal_seen = refusal_seen or bool(
+                        choices and _get(choices[0], "finish_reason") in {"content_filter", "length"},
+                    )
+                    _extract_citations(chunk, delta, citations_by_url)
+                    usage = _get(chunk, "usage")
+                    if usage is not None:
+                        final_usage = usage
+                if (
+                    dispatch.get("custom_llm_provider") == "openai"
+                    and provider_metadata.direct_provider_route("openai", dispatch.get("api_base"))
+                    and not provider_client.direct_openai_stream_completed(response)
+                ):
+                    raise RuntimeError("OpenAI Responses stream ended without response.completed")
+            except asyncio.CancelledError:
                 raise
-
-        try:
-            response, replay_payload = await open_stream(reasoning_effort)
-        except _BoundaryAbort as exc:
-            writer(
-                {
-                    "type": "error",
-                    "code": str(exc),
-                    "message": "이전 모델 호출 결과를 안전하게 확인할 수 없습니다",
-                }
-            )
+            except Exception as exc:
+                logger.warning("provider stream failed model=%s error_type=%s", dispatch.get("model"), type(exc).__name__)
+                if not (
+                    text_parts or reasoning_parts or tool_acc or refusal_seen
+                    or round_compaction_blocks or final_usage is not None
+                ):
+                    decision = await boundary(
+                        "replace_failed_provider", round_index=round_index, attempt=attempt, error=exc,
+                        replacement=replacement, messages=messages, tool_schemas=schemas,
+                    )
+                    if isinstance(decision, dict) and "_fallback_next" in decision:
+                        replacement = decision["_fallback_next"]
+                        continue
+                    if _abort_code(decision) is not None:
+                        emit_error = decision
+                        break
+                emit_error = await boundary(
+                    "provider_failed", round_index=round_index, attempt=attempt,
+                    **({"replacement": replacement} if replacement is not None else {}),
+                )
+                code = _abort_code(emit_error)
+                if code is None:
+                    if isinstance(exc, ProviderSubscriptionError):
+                        writer({"type": "error", "code": exc.code, "message": exc.message})
+                    else:
+                        writer({"type": "error", "message": "모델 응답 중 오류가 발생했습니다"})
+                    return {"model_failed": True, "pending_tool_calls": []}
+            break
+        if _abort_code(emit_error) is not None:
+            writer({
+                "type": "error", "code": _abort_code(emit_error),
+                "fallback_exhausted": emit_error.get("_fallback_terminal") is True,
+                "message": "이전 모델 호출 결과를 안전하게 확인할 수 없습니다",
+            })
             return {"model_failed": True, "pending_tool_calls": []}
-        except Exception as exc:
-            if isinstance(exc, ProviderSubscriptionError):
-                writer({"type": "error", "code": exc.code, "message": exc.message})
-            else:
-                logger.warning("provider stream failed model=%s error_type=%s", params.get("model"), type(exc).__name__)
-                writer({"type": "error", "message": "모델 응답 중 오류가 발생했습니다"})
-            return {"model_failed": True, "pending_tool_calls": []}
+        token_rates = replacement["pricing"].get("token_rates", {}) if replacement else params.get("token_rates") or {}
+        required_modalities = required_modalities_for_request(token_rates, messages=messages)
 
-        citations_by_url = {item["url"]: item for item in state.get("citations", []) if item.get("url")}
         if replay_payload is not None:
+            citations_by_url = {item["url"]: item for item in state.get("citations", []) if item.get("url")}
             response_text = str(replay_payload.get("text", ""))
             replay_calls = replay_payload.get("tool_calls", [])
             tool_calls = _normalize_tool_calls(
@@ -730,69 +775,11 @@ def _build_graph(params: dict, ctx: ToolContext):
             replay_usage = replay_payload.get("usage", {})
             if isinstance(replay_usage, dict) and "required_token_modalities" in replay_usage:
                 required_modalities = replay_usage["required_token_modalities"]
-            modality_token_charges(round_usage, params.get("token_rates"), required_modalities)
+            modality_token_charges(round_usage, token_rates, required_modalities)
             # A replayed turn must carry the same compaction head the live turn
             # produced, or the resumed run re-sends the uncompacted prefix.
             round_compaction_blocks = native_compaction.sanitize_blocks(replay_payload.get("compaction_blocks"))
         else:
-            text_parts: list[str] = []
-            reasoning_parts: list[str] = []
-            tool_acc: dict[int, dict] = {}
-            final_usage = None
-            round_compaction_blocks: list[dict] = []
-            requires_terminal = (
-                params.get("custom_llm_provider") == "openai"
-                and provider_metadata.direct_provider_route("openai", params.get("api_base"))
-            )
-            try:
-                async for chunk in response:
-                    delta = _delta(chunk)
-                    streamed_compaction = _compaction_blocks(chunk, delta)
-                    if streamed_compaction:
-                        round_compaction_blocks = streamed_compaction
-                    if delta is not None:
-                        reasoning = _delta_reasoning(delta)
-                        if reasoning:
-                            reasoning_parts.append(reasoning)
-                            writer({"type": "reasoning", "text": reasoning})
-                        content = _delta_content(delta)
-                        if content:
-                            text_parts.append(content)
-                            writer({"type": "token", "text": content})
-                        _accumulate_tool_calls(delta, tool_acc)
-                    _extract_citations(chunk, delta, citations_by_url)
-                    usage = _get(chunk, "usage")
-                    if usage is not None:
-                        final_usage = usage
-                if requires_terminal and not provider_client.direct_openai_stream_completed(response):
-                    raise RuntimeError("OpenAI Responses stream ended without response.completed")
-            except ProviderSubscriptionError as exc:
-                failure = await boundary("provider_failed", round_index=round_index, attempt=attempt)
-                if _abort_code(failure) is not None:
-                    writer(
-                        {
-                            "type": "error",
-                            "code": _abort_code(failure),
-                            "message": "이전 모델 호출 결과를 안전하게 확인할 수 없습니다",
-                        }
-                    )
-                    return {"model_failed": True, "pending_tool_calls": []}
-                writer({"type": "error", "code": exc.code, "message": exc.message})
-                return {"model_failed": True, "pending_tool_calls": []}
-            except Exception as error:
-                logger.warning("공급자 스트림 소비 오류 model=%s error_type=%s", params.get("model"), type(error).__name__)
-                failure = await boundary("provider_failed", round_index=round_index, attempt=attempt)
-                if _abort_code(failure) is not None:
-                    writer(
-                        {
-                            "type": "error",
-                            "code": _abort_code(failure),
-                            "message": "이전 모델 호출 결과를 안전하게 확인할 수 없습니다",
-                        }
-                    )
-                    return {"model_failed": True, "pending_tool_calls": []}
-                writer({"type": "error", "message": "모델 응답 중 오류가 발생했습니다"})
-                return {"model_failed": True, "pending_tool_calls": []}
             tool_calls = _normalize_tool_calls(
                 [tool_call for tool_call in tool_acc.values() if tool_call.get("name")],
                 require_unique_provider_ids=isinstance(v2_bindings, dict),
@@ -803,21 +790,22 @@ def _build_graph(params: dict, ctx: ToolContext):
                 # The token-counter fallback has no provider cache report to split.
                 tool_payload = json.dumps(tool_calls, ensure_ascii=False, sort_keys=True) if tool_calls else ""
                 round_usage = UsageBreakdown.from_totals(
-                    *provider_metadata.extract_usage(params["model"], messages, "".join(text_parts) + tool_payload, None)
+                    *provider_metadata.extract_usage(dispatch["model"], messages, "".join(text_parts) + tool_payload, None)
                 )
             response_text = "".join(text_parts)
             # Validate each actual call before aggregation; a later split cannot
             # conceal an earlier unmetered media request or release its hold.
-            modality_token_charges(round_usage, params.get("token_rates"), required_modalities)
+            modality_token_charges(round_usage, token_rates, required_modalities)
             round_usage_payload = {
                 **round_usage.as_usage_dict(), **(
-                    {"required_token_modalities": required_modalities} if params.get("token_rates") else {}
+                    {"required_token_modalities": required_modalities} if token_rates else {}
                 ),
             }
             await boundary(
                 "provider_completed",
                 round_index=round_index,
                 attempt=attempt,
+                **({"replacement": replacement} if replacement is not None else {}),
                 usage={**round_usage_payload, **({"_durable_estimated": True}
                     if getattr(hooks, "requires_credit_reservation", False) and not usage_observed else {})},
                 result_payload={
@@ -831,9 +819,9 @@ def _build_graph(params: dict, ctx: ToolContext):
             )
 
         # Rounds sum per category, so the aggregate keeps prompt_tokens as total input.
-        sum_usage = _round_usage_for_sum(round_usage, params.get("token_rates") or {}, required_modalities)
+        sum_usage = _round_usage_for_sum(round_usage, token_rates, required_modalities)
         total_usage = (_replayed_usage(state.get("usage", {})) + sum_usage).as_usage_dict()
-        if params.get("token_rates"):
+        if token_rates:
             total_usage["required_token_modalities"] = sorted(set(
                 (state.get("usage") or {}).get("required_token_modalities", [])
             ) | set(required_modalities))

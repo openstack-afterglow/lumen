@@ -16,6 +16,7 @@ from sqlalchemy import (
     TEXT,
     VARCHAR,
     CheckConstraint,
+    Computed,
     Date,
     DateTime,
     ForeignKey,
@@ -146,6 +147,12 @@ class LlmModel(Base):
     model_kind: Mapped[str] = mapped_column(VARCHAR(16), nullable=False, default="text", server_default="text")
     media_pricing: Mapped[dict | None] = mapped_column(JSON)
     is_active: Mapped[bool] = mapped_column(BOOLEAN, nullable=False, default=True)
+    recommend_rank: Mapped[int | None] = mapped_column(INT)
+    fallback_group: Mapped[str | None] = mapped_column(VARCHAR(64))
+    is_default_chat: Mapped[bool] = mapped_column(BOOLEAN, nullable=False, server_default="0")
+    default_chat_slot: Mapped[int | None] = mapped_column(
+        INT, Computed("CASE WHEN is_default_chat THEN 1 ELSE NULL END", persisted=True),
+    )
     # 대화 제목 자동 요약에 쓸 모델. 앱 레벨에서 최대 1개만 True 로 유지(set_title_model).
     is_title_model: Mapped[bool] = mapped_column(BOOLEAN, nullable=False, default=False)
     # 채팅 완료 후 사용자 메모리 자동 추출에 쓸 초소형 모델. 최대 1개만 True(set_memory_model).
@@ -175,6 +182,9 @@ class LlmModel(Base):
         UniqueConstraint("provider_id", "model_name", name="uq_llm_models_provider_model"),
         Index("idx_llm_models_active", "is_active"),
         CheckConstraint("sort_order >= 0", name="chk_llm_models_sort_order"),
+        CheckConstraint("recommend_rank >= 1", name="chk_llm_models_recommend_rank"),
+        UniqueConstraint("recommend_rank", name="uq_llm_models_recommend_rank"),
+        UniqueConstraint("default_chat_slot", name="uq_llm_models_default_chat"),
     )
 
 

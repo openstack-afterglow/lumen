@@ -388,6 +388,8 @@ def _run_snapshots(
             for purpose, route in (feature_routes or {}).items()
         },
     }
+    if resolved.get("fallback_group") is not None:
+        capability_snapshot["fallback_group"] = resolved["fallback_group"]
     pricing_snapshot = {
         "input_price_per_token": str(resolved["input_price_per_token"]),
         "output_price_per_token": str(resolved["output_price_per_token"]),

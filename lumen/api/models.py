@@ -11,7 +11,7 @@ from datetime import datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
@@ -478,6 +478,9 @@ class ModelResponse(BaseModel):
     sort_order: int = 0
     display_name: str | None
     is_active: bool
+    recommend_rank: int | None = None
+    fallback_group: str | None = None
+    is_default_chat: bool = False
     is_title_model: bool = False
     is_memory_model: bool = False
     input_price_per_million: Decimal | None = None
@@ -875,6 +878,26 @@ async def list_models(active_only: bool = False):
 async def get_native_catalog(provider_type: Literal["openai", "anthropic", "gemini", "perplexity"] | None = None):
     """Return the bundled, reviewed official catalog without network or database I/O."""
     return catalog_response(provider_type=provider_type)
+
+
+@router.get("/admin/model-recommendations")
+async def get_model_recommendations(response: Response):
+    response.headers.update(_NO_STORE)
+    try:
+        return await repository.get_model_recommendations()
+    except errors.ChatStorageUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc), headers=_NO_STORE) from exc
+
+
+@router.put("/admin/model-recommendations", status_code=204)
+async def set_model_recommendations(payload: Annotated[object, Body()] = None):
+    try:
+        await repository.set_model_recommendations(payload)
+    except errors.ProviderValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc), headers=_NO_STORE) from exc
+    except errors.ChatStorageUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc), headers=_NO_STORE) from exc
+    return Response(status_code=204, headers=_NO_STORE)
 
 
 @router.get("/admin/title-model")

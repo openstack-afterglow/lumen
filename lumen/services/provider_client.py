@@ -17,10 +17,12 @@ from lumen.services.bifrost_runtime import BifrostRuntimeError, get_bifrost_runt
 from lumen.services.provider_errors import (
     APIConnectionError,
     AuthenticationError,
+    InternalServerError,
     OpenAIServiceTierMismatch,
     OpenAIUsageInvalid,
     PermissionDeniedError,
     ProviderError,
+    ProviderProtocolError,
     Timeout,
     error_for_status,
 )
@@ -146,7 +148,10 @@ def _subscription_error(error: ProviderError) -> ProviderSubscriptionError:
     if error.status_code == 429:
         return ProviderSubscriptionError("subscription_rate_limited", 429)
     if error.status_code >= 500:
-        return ProviderSubscriptionError("subscription_upstream_unavailable", 503)
+        return ProviderSubscriptionError(
+            "subscription_upstream_unavailable", 503,
+            fallback_eligible=type(error) is APIConnectionError or isinstance(error, (InternalServerError, Timeout)),
+        )
     return ProviderSubscriptionError("subscription_auth_invalid_response", 502)
 
 
@@ -163,9 +168,9 @@ async def _sse_payloads(response: httpx.Response) -> AsyncIterator[dict[str, Any
                     try:
                         value = json.loads(raw)
                     except (ValueError, UnicodeError):
-                        raise APIConnectionError() from None
+                        raise ProviderProtocolError() from None
                     if not isinstance(value, dict):
-                        raise APIConnectionError()
+                        raise ProviderProtocolError()
                     if event is not None and "type" not in value:
                         value["type"] = event
                     yield value
@@ -176,7 +181,7 @@ async def _sse_payloads(response: httpx.Response) -> AsyncIterator[dict[str, Any
         elif line.startswith("event:"):
             event = line[6:].strip()
     if data:
-        raise APIConnectionError()
+        raise ProviderProtocolError()
 
 
 def check_openai_tier(payload: dict) -> None:
@@ -230,11 +235,11 @@ class ProviderStream:
                     self.completed = True
                 await self.aclose()
                 if not self.completed:
-                    raise APIConnectionError()
+                    raise ProviderProtocolError()
                 raise StopAsyncIteration
             kind = payload.get("type")
             if payload.get("error") is not None or kind in {"error", "response.failed"}:
-                raise APIConnectionError()
+                raise ProviderProtocolError()
             if self._official_openai and self._protocol != "responses":
                 check_openai_tier(payload)
                 if payload.get("provider_usage") is not None:
@@ -242,7 +247,7 @@ class ProviderStream:
                     self._usage_reported = True
             if self._protocol == "responses" and kind == "response.completed":
                 if payload.get("response", {}).get("status") != "completed":
-                    raise APIConnectionError()
+                    raise ProviderProtocolError()
                 if self._official_openai:
                     check_openai_tier(payload["response"])
                     _check_openai_usage(payload["response"], converted=False, require_usage=self._require_usage)
@@ -256,7 +261,9 @@ class ProviderStream:
         except StopAsyncIteration:
             await self.aclose()
             if not self.completed:
-                error = APIConnectionError()
+                # Converted streams may end without a terminal when the runtime
+                # saw an upstream policy, context-limit, or malformed event.
+                error = ProviderProtocolError()
                 if self._subscription:
                     raise _subscription_error(error) from None
                 raise error from None
@@ -335,7 +342,7 @@ async def _execute(
                                        headers={"Authorization": f"Bearer {token}"})
         response = await client.send(request, stream=bool(body.get("stream")))
         if response.headers.get("X-Lumen-Bifrost-Contract") != _CONTRACT:
-            raise APIConnectionError()
+            raise ProviderProtocolError()
         from lumen.services.providers.relay_history import record_dispatch
 
         upstream_status = response.headers.get("X-Lumen-Upstream-Status", "")
@@ -350,22 +357,27 @@ async def _execute(
             raw = bytearray()
             async for part in response.aiter_bytes():
                 if len(raw) + len(part) > 8192:
-                    raise APIConnectionError()
+                    raise ProviderProtocolError()
                 raw.extend(part)
             try:
                 failure = json.loads(raw)
             except (ValueError, UnicodeError):
-                raise APIConnectionError() from None
+                raise ProviderProtocolError() from None
             if not isinstance(failure, dict) or not isinstance(failure.get("error"), dict):
-                raise APIConnectionError()
-            if failure["error"].get("code") != "upstream_rejected":
-                raise APIConnectionError()
+                raise ProviderProtocolError()
+            error_code = failure["error"].get("code")
+            if error_code == "upstream_connection_failed":
+                raise Timeout() if response.status_code == 504 else APIConnectionError()
+            if error_code != "upstream_rejected" or (
+                upstream_status.isdecimal() and int(upstream_status) < 400
+            ):
+                raise ProviderProtocolError()
             if response.status_code in {401, 403}:
                 await _mark_rejected(provider_auth, fingerprint)
             raise error_for_status(response.status_code)
         if body.get("stream"):
             if "text/event-stream" not in response.headers.get("content-type", ""):
-                raise APIConnectionError()
+                raise ProviderProtocolError()
             return ProviderStream(response, client, protocol, provider_auth=provider_auth,
                                   fingerprint=fingerprint, subscription=subscription,
                                   official_openai=official_openai, require_usage=require_usage)

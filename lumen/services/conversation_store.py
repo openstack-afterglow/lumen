@@ -404,6 +404,8 @@ def _project_run_activity(events: list, *, durations_ms: dict[str, int]) -> list
                 **base, "id": f"stage:{event.seq}", "kind": "stage",
                 "stage": payload["stage"], "toolName": payload.get("tool_name"),
             })
+        elif event.type == "model_fallback":
+            activity.append({**base, "id": f"model_fallback:{event.seq}", **payload})
         elif event.type == "context.updated" and payload["phase"] in {"compacting", "compacted"}:
             activity.append({
                 **base, "id": f"context:{event.seq}", "kind": "context",

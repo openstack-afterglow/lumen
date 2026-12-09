@@ -386,6 +386,7 @@ def _resolved_model(model: LlmModel, provider: LlmProvider, *, ref=None, require
         **context_tiers,
         "provider_id": provider.id,
         "model_id": model.id,
+        "fallback_group": getattr(model, "fallback_group", None),
         "config_version_hash": config_version_hash,
         "capabilities": capabilities,
         "reasoning_unsupported": reasoning_explicitly_unsupported(
@@ -959,6 +960,36 @@ async def resolve_model_by_id(
                 return _resolved_model(model, provider, required_capabilities=required_capabilities)
             except ProviderConfigurationChangedError:
                 return None
+    except OperationalError as exc:
+        mark_db_unhealthy()
+        raise ChatStorageUnavailable("chat DB 오류") from exc
+
+
+async def resolve_fallback_models(group: str, *, exclude: set[int], required_capabilities: tuple[str, ...]) -> list[dict]:
+    """Resolve active same-group candidates with normal credential selection, in recommendation order."""
+    factory = _require_db()
+    try:
+        async with factory() as session:
+            rows = (await session.execute(
+                select(LlmModel, LlmProvider)
+                .join(LlmProvider, LlmModel.provider_id == LlmProvider.id)
+                .where(
+                    LlmModel.fallback_group == group,
+                    LlmModel.recommend_rank.is_not(None),
+                    LlmModel.id.not_in(exclude),
+                    LlmModel.model_kind == "text",
+                    LlmModel.is_active.is_(True),
+                    LlmProvider.is_active.is_(True),
+                )
+                .order_by(LlmModel.recommend_rank)
+            )).all()
+            routes = []
+            for model, provider in rows:
+                try:
+                    routes.append(_resolved_model(model, provider, required_capabilities=required_capabilities))
+                except ProviderConfigurationChangedError:
+                    continue
+            return routes
     except OperationalError as exc:
         mark_db_unhealthy()
         raise ChatStorageUnavailable("chat DB 오류") from exc
