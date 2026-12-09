@@ -681,9 +681,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "237641d05a870cd6dac0953de9305e756237e51360954afc12077375959d44db",
-  "reviewed_at": "2026-12-09T10:15:12Z",
-  "summary": "ARCHITECTURE.md, docs/api-reference.md, openspec/changes/reorder-model-cards, lumen/services/providers/routing.py|repository.py, lumen/api/models.py: model reorder no longer fenced by active runs (rank not in frozen snapshot); locks and CAS unchanged; no migration"
+  "source_sha256": "faf1789aef2b05a6864fd19d709eb9ec76d82e2224bba75fad7f9b0068602663",
+  "reviewed_at": "2026-12-09T10:44:09Z",
+  "summary": "merge of model reorder (no active-run fence) and admin quota wallet/domain-pool payer split; docs/api-reference.md and ARCHITECTURE.md reorder paragraph; no migration"
 }
 ```
 <!-- architecture-review:end -->

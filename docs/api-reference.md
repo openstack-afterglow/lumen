@@ -526,6 +526,7 @@ API 키 발급·목록·이름·owner 한도 관리는 Keystone-only이며 curre
 - `GET /v1/admin/quotas`: 사용자 지갑 쿼터 목록 (`require_admin`). 선택적 `user_id` query로 한 사용자만 조회한다. Envelope은 runtime `default_monthly_credit_limit`, 항상 `null`인 독립 주간 기본값, `credit_policy`(`credit_per_usd`, `usd_per_credit`, formula), `items`를 반환한다. 각 item은 적용 중인 월·주간 한도와 사용량, 관리자 입력값인 `configured_*_credit_limit`, `*_limit_source`(`default`/`user`), `weekly_bound_by_monthly`를 구분한다. 지갑이 없거나 migration 뒤 column이 `NULL`인 사용자는 시스템 기본값을 상속한다.
 - `PUT /v1/admin/quotas/defaults`: 시스템 전체 기본 월 한도를 runtime에서 설정한다. Body는 `{"monthly_credit_limit": Decimal | null}`이고 `null`은 기본 월 한도 무제한이다. 개인 override가 없는 모든 사용자에게 다음 조회/admission부터 적용된다.
 - `PUT /v1/admin/quotas/{user_id}`: 사용자 개인 쿼터 override 설정 (`require_admin`). Body는 두 키가 모두 필수인 nullable `{"monthly_credit_limit": Decimal | null, "weekly_credit_limit": Decimal | null}`이고 positive Decimal은 명시 한도, JSON `null`은 해당 기간 명시적 무제한(DB `0`)이다. 유한 주간 한도가 유한 월 한도보다 크면 409로 거부한다.
+- 쿼터 항목(`GET`/`PUT`/`DELETE` 응답)의 `month_credited_cost`·`week_credited_cost`는 시스템 호출을 제외한 사용자 총 크레딧 사용량이며, 같은 값이 `*_wallet_credited_cost`(개인 지갑이 결제한 사용분, `payer_domain_id` 없음)와 `*_domain_credited_cost`(도메인 크레딧 풀이 결제한 사용분)의 합으로 함께 반환된다(`month_`·`week_` 접두). 총합 필드와 한도·source 필드는 그대로다.
 - `DELETE /v1/admin/quotas/{user_id}`: 개인 월·주간 값을 `NULL`로 되돌려 시스템 기본값 상속 상태로 복원한다. 지갑과 immutable usage ledger는 삭제하지 않는다.
 
 ### 응답 포맷과 프로젝션

@@ -13,9 +13,9 @@ import logging
 from collections.abc import Iterable
 from datetime import UTC, date, datetime
 from decimal import ROUND_CEILING, ROUND_HALF_EVEN, Decimal, InvalidOperation
-from typing import Any
+from typing import Any, NamedTuple
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import case, func, select, text, update
 from sqlalchemy.dialects.mysql import insert as mysql_insert
 from sqlalchemy.exc import IntegrityError, OperationalError
 
@@ -658,12 +658,23 @@ def _public_limit(value: Decimal) -> str | None:
     return None if value <= 0 else format(value, "f")
 
 
+class UsageSplit(NamedTuple):
+    """Credited cost of one actor, split by who paid: the personal wallet or a domain credit pool."""
+
+    wallet: Decimal = Decimal("0")
+    domain: Decimal = Decimal("0")
+
+    @property
+    def total(self) -> Decimal:
+        return self.wallet + self.domain
+
+
 def _quota_public(
     wallet: UserWallet,
     *,
     default_monthly: Decimal,
-    month_used: Decimal,
-    week_used: Decimal,
+    month_used: UsageSplit,
+    week_used: UsageSplit,
 ) -> dict:
     monthly_override = None if wallet.max_quota_monthly is None else Decimal(str(wallet.max_quota_monthly))
     weekly_override = None if wallet.max_quota_weekly is None else Decimal(str(wallet.max_quota_weekly))
@@ -679,25 +690,32 @@ def _quota_public(
         "monthly_limit_source": "default" if monthly_override is None else "user",
         "weekly_limit_source": "default" if weekly_override is None else "user",
         "weekly_bound_by_monthly": monthly > 0 and (weekly <= 0 or monthly < weekly),
-        "month_credited_cost": format(month_used, "f"),
-        "week_credited_cost": format(week_used, "f"),
+        "month_credited_cost": format(month_used.total, "f"),
+        "week_credited_cost": format(week_used.total, "f"),
+        "month_wallet_credited_cost": format(month_used.wallet, "f"),
+        "month_domain_credited_cost": format(month_used.domain, "f"),
+        "week_wallet_credited_cost": format(week_used.wallet, "f"),
+        "week_domain_credited_cost": format(week_used.domain, "f"),
         "is_active": wallet.is_active,
         "updated_at": wallet.updated_at.isoformat() if wallet.updated_at else None,
     }
 
 
-async def _user_credited_since_batch(
+async def _credited_split_since_batch(
     session,
     user_ids: set[str],
     *,
     since: datetime,
-) -> dict[str, Decimal]:
+) -> dict[str, UsageSplit]:
+    """Per-actor credited cost since ``since``: personal-wallet payer vs domain-pool payer."""
     if not user_ids:
         return {}
+    domain_paid = ChatUsageLog.payer_domain_id.is_not(None)
     stmt = (
         select(
             ChatUsageLog.user_id,
-            func.coalesce(func.sum(ChatUsageLog.credited_cost), Decimal("0")),
+            func.coalesce(func.sum(case((domain_paid, Decimal("0")), else_=ChatUsageLog.credited_cost)), Decimal("0")),
+            func.coalesce(func.sum(case((domain_paid, ChatUsageLog.credited_cost), else_=Decimal("0"))), Decimal("0")),
         )
         .where(
             ChatUsageLog.user_id.in_(user_ids),
@@ -708,7 +726,9 @@ async def _user_credited_since_batch(
     )
     rows = (await session.execute(stmt)).all()
     return {
-        row_user_id: Decimal(str(total)) for row_user_id, total in rows if row_user_id is not None and total is not None
+        row_user_id: UsageSplit(Decimal(str(wallet_paid)), Decimal(str(domain_paid_total)))
+        for row_user_id, wallet_paid, domain_paid_total in rows
+        if row_user_id is not None
     }
 
 
@@ -722,12 +742,12 @@ async def list_user_quotas(user_id: str | None = None) -> dict:
                 stmt = stmt.where(UserWallet.user_id == user_id)
             wallets = (await session.execute(stmt.order_by(UserWallet.user_id))).scalars().all()
             user_ids = {wallet.user_id for wallet in wallets}
-            month_used = await _user_credited_since_batch(
+            month_used = await _credited_split_since_batch(
                 session,
                 user_ids,
                 since=month_start(),
             )
-            week_used = await _user_credited_since_batch(
+            week_used = await _credited_split_since_batch(
                 session,
                 user_ids,
                 since=week_start(),
@@ -756,8 +776,8 @@ async def list_user_quotas(user_id: str | None = None) -> dict:
                     _quota_public(
                         wallet,
                         default_monthly=default_monthly,
-                        month_used=month_used.get(wallet.user_id, Decimal("0")),
-                        week_used=week_used.get(wallet.user_id, Decimal("0")),
+                        month_used=month_used.get(wallet.user_id, UsageSplit()),
+                        week_used=week_used.get(wallet.user_id, UsageSplit()),
                     )
                     for wallet in wallets
                 ],
@@ -815,16 +835,8 @@ async def set_user_quota(
             wallet.max_quota_monthly = monthly
             wallet.max_quota_weekly = weekly
             await session.flush()
-            month_used = await _ledger_credited_since(
-                session,
-                since=month_start(),
-                user_id=user_id,
-            )
-            week_used = await _ledger_credited_since(
-                session,
-                since=week_start(),
-                user_id=user_id,
-            )
+            month_used = (await _credited_split_since_batch(session, {user_id}, since=month_start())).get(user_id, UsageSplit())
+            week_used = (await _credited_split_since_batch(session, {user_id}, since=week_start())).get(user_id, UsageSplit())
             return _quota_public(
                 wallet,
                 default_monthly=default_monthly,
@@ -845,16 +857,8 @@ async def reset_user_quota(user_id: str) -> dict:
             wallet.max_quota_monthly = None
             wallet.max_quota_weekly = None
             await session.flush()
-            month_used = await _ledger_credited_since(
-                session,
-                since=month_start(),
-                user_id=user_id,
-            )
-            week_used = await _ledger_credited_since(
-                session,
-                since=week_start(),
-                user_id=user_id,
-            )
+            month_used = (await _credited_split_since_batch(session, {user_id}, since=month_start())).get(user_id, UsageSplit())
+            week_used = (await _credited_split_since_batch(session, {user_id}, since=week_start())).get(user_id, UsageSplit())
             return _quota_public(
                 wallet,
                 default_monthly=default_monthly,
