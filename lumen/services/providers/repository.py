@@ -645,7 +645,7 @@ async def reorder_models(
     factory = _require_db()
     try:
         async with factory() as session, session.begin():
-            provider, models = await _lock_mutable_route(session, provider_id=provider_id)
+            provider, models = await _lock_mutable_route(session, provider_id=provider_id, fence_active_runs=False)
             if provider is None:
                 raise ProviderNotFoundError(f"프로바이더 {provider_id} 를 찾을 수 없습니다")
             current_ids = [model.id for model in sorted(models, key=lambda model: (model.sort_order, model.id))]

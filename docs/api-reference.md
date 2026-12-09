@@ -415,7 +415,7 @@ NVIDIA NIM provider를 `name="NVIDIA"`, `api_provider="nvidia"`로 바꿔도 `pr
 
 `provider_id`와 목록 원소는 bool/float/string이 아닌 `1..9223372036854775807` strict 정수다. 두 목록은 각각 1~500개 unique ID이며 모든 필드가 필수이고 추가 필드는 422로 거부한다. `expected_model_ids`는 `GET /v1/admin/models`를 provider로 필터한 현재 `(sort_order,id)` 순서 전체(비활성·모든 종류 포함), `model_ids`는 같은 membership의 원하는 permutation이다. UI의 검색·종류·활성 필터 결과 일부만 보내면 안 된다.
 
-Provider→model ID 순서 잠금과 기존 provider 전체 active-run fence 아래 현재 목록을 대조한 뒤 한 transaction에서 바뀐 rank만 `0..N-1`로 정규화한다. 성공은 body 없는 `204`, `Cache-Control: no-store`다. 오래된 expected 순서·누락/추가/다른 provider ID 등 membership 충돌과 nonterminal run 사용은 `409`, provider 부재는 `404`, 입력 schema 위반은 `422`, 저장소 장애는 `503`이다. 충돌 시 부분 저장하지 않으며 클라이언트는 전체 관리자 목록을 다시 조회해야 한다. 가격·metadata·credential·활성/title/memory flag·timestamp 및 frozen route hash는 보존하고 기존 scalar sort_order PATCH는 유지한다.
+Provider→model ID 순서 잠금 아래(표시 rank는 실행 snapshot에 쓰이지 않으므로 active-run fence 없이, 실행 중인 run이 있어도) 현재 목록을 대조한 뒤 한 transaction에서 바뀐 rank만 `0..N-1`로 정규화한다. 성공은 body 없는 `204`, `Cache-Control: no-store`다. 오래된 expected 순서·누락/추가/다른 provider ID 등 membership 충돌은 `409`, provider 부재는 `404`, 입력 schema 위반은 `422`, 저장소 장애는 `503`이다. 충돌 시 부분 저장하지 않으며 클라이언트는 전체 관리자 목록을 다시 조회해야 한다. 가격·metadata·credential·활성/title/memory flag·timestamp 및 frozen route hash는 보존하고 기존 scalar sort_order PATCH는 유지한다.
 
 ### Coding CLI catalog와 exact route ID
 
