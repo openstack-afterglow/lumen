@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "c0c929f017788f28127571c189caf1ad20d9ea23d76afda58ecfe1b16e0e1a7b",
-  "reviewed_at": "2026-12-09T17:10:23Z",
-  "summary": "Native model catalog refresh 2026-12-09.1"
+  "source_sha256": "ba2f6736595d1193e257d9b82375fe929e5078aaf1c0c7878e4fbe449afdcf9f",
+  "reviewed_at": "2026-12-09T17:19:46Z",
+  "summary": "Model tiers merged with the native catalog refresh"
 }
 ```
 <!-- architecture-review:end -->
