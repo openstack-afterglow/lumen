@@ -689,9 +689,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "bfa96d803f687b246bd66d2590dcfc7e7b56eaae0d8926715103c8512f9112f8",
-  "reviewed_at": "2026-12-09T14:36:50Z",
-  "summary": "Release 0.6.22 integration: model recommendations (041) with same-group fallback, reorder without active-run fence, quota wallet/domain-pool usage split; version/CHANGELOG/Kolla tag bump; Drover branch excluded"
+  "source_sha256": "f0881f7c94e9741374e931cd72c9444456b34e999a9bfac674e23581d0a5f6a3",
+  "reviewed_at": "2026-12-09T14:43:31Z",
+  "summary": "Release 0.6.22 integration: forward-migration historical comparison projects the additive 041 llm_models delta; model recommendations, reorder without active-run fence, quota payer split; Drover excluded"
 }
 ```
 <!-- architecture-review:end -->
