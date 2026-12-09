@@ -634,6 +634,67 @@ async def list_models(*, active_only: bool = False) -> list[dict]:
         raise ChatStorageUnavailable("chat DB 오류") from exc
 
 
+async def get_model_recommendations() -> dict:
+    factory = _require_db()
+    try:
+        async with factory() as session:
+            rows = (await session.execute(
+                select(LlmModel.id, LlmModel.recommend_rank, LlmModel.fallback_group, LlmModel.is_default_chat)
+                .where(LlmModel.recommend_rank.is_not(None))
+                .order_by(LlmModel.recommend_rank)
+            )).all()
+            return {
+                "items": [{"model_id": row.id, "rank": row.recommend_rank, "fallback_group": row.fallback_group}
+                          for row in rows],
+                "default_model_id": next((row.id for row in rows if row.is_default_chat), None),
+            }
+    except OperationalError as exc:
+        mark_db_unhealthy()
+        raise ChatStorageUnavailable("chat DB 오류") from exc
+
+
+async def set_model_recommendations(payload: object) -> None:
+    """Replace all ranks and the default under the catalog row locks."""
+    if not isinstance(payload, dict) or set(payload) != {"items", "default_model_id"}:
+        raise ProviderValidationError("items and default_model_id are required")
+    items, default_id = payload["items"], payload["default_model_id"]
+    if not isinstance(items, list) or len(items) > 16:
+        raise ProviderValidationError("items must be a list of at most 16 models")
+    groups: dict[int, str | None] = {}
+    for item in items:
+        if not isinstance(item, dict) or not {"model_id"} <= item.keys() <= {"model_id", "fallback_group"}:
+            raise ProviderValidationError("each item must specify model_id and optionally fallback_group")
+        model_id, group = item["model_id"], item.get("fallback_group")
+        if type(model_id) is not int or not 1 <= model_id <= 9223372036854775807 or model_id in groups:
+            raise ProviderValidationError("model_id must be a unique positive integer")
+        if group is not None and (not isinstance(group, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", group)):
+            raise ProviderValidationError("fallback_group must match [a-z0-9][a-z0-9_-]{0,63}")
+        groups[model_id] = group
+    if default_id is not None and (type(default_id) is not int or default_id not in groups):
+        raise ProviderValidationError("default_model_id must be null or identify an item")
+    factory = _require_db()
+    try:
+        async with factory() as session, session.begin():
+            rows = (await session.execute(
+                select(LlmModel.id, LlmModel.is_active, LlmModel.model_kind)
+                .order_by(LlmModel.id).with_for_update()
+            )).all()
+            eligible = {row.id for row in rows if row.is_active and row.model_kind == "text"}
+            if groups.keys() - eligible:
+                raise ProviderValidationError("recommendations must identify active text models")
+            await session.execute(update(LlmModel).where(
+                LlmModel.recommend_rank.is_not(None) | LlmModel.fallback_group.is_not(None) | LlmModel.is_default_chat,
+            ).values(recommend_rank=None, fallback_group=None, is_default_chat=False, updated_at=LlmModel.updated_at))
+            for rank, (model_id, group) in enumerate(groups.items(), 1):
+                await session.execute(update(LlmModel).where(LlmModel.id == model_id).values(
+                    recommend_rank=rank, fallback_group=group, is_default_chat=model_id == default_id,
+                    updated_at=LlmModel.updated_at,
+                ))
+    except OperationalError as exc:
+        mark_db_unhealthy()
+        raise ChatStorageUnavailable("chat DB 오류") from exc
+
+
 async def reorder_models(
     *, provider_id: int, expected_model_ids: list[int], model_ids: list[int],
 ) -> None:

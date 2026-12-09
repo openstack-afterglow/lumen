@@ -22,6 +22,7 @@ logger = logging.getLogger(__name__)
 
 _PUBLIC_ACTIVITY_TYPES = frozenset({
     "run.started", "run.stage.changed", "context.updated", "part.completed",
+    "model_fallback",
     "tool.call.started", "tool.call.progress", "tool.call.completed", "tool.approval_required", "tool.approval_resolved",
     "child.created", "child.completed", "run.completed", "run.failed", "run.canceled",
 })
@@ -407,13 +408,20 @@ def complete_segment_io(
     segment.completed_at = datetime.now(UTC)
 
 
-def fail_unresolved_segment(segment: ChatRunSegment, *, error_code: str) -> None:
+def fail_unresolved_segment(
+    segment: ChatRunSegment, *, error_code: str, replacement: Mapping[str, Any] | None = None,
+    fallback_exhausted: bool = False,
+) -> None:
     """Terminalize an observed-but-unresolved call without risking a duplicate side effect."""
     if segment.status != "provider_started":
         raise RunStoreError(f"segment cannot become result-unknown from {segment.status}")
     segment.status = "failed"
     segment.result_payload = _encode_segment_payload(
-        {"code": error_code},
+        {
+            "code": error_code,
+            **({"replacement": replacement} if replacement is not None else {}),
+            **({"fallback_exhausted": True} if fallback_exhausted else {}),
+        },
         max_bytes=_MAX_SEGMENT_RESULT_BYTES,
     )
     segment.completed_at = datetime.now(UTC)

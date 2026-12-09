@@ -94,6 +94,10 @@ async def test_catalog_backfill_rename_rank_and_encrypted_transport_survive_relo
             )).all() == [(1, "openai", 0), (2, "openai", 0)]
             for statement in _statements(MIGRATIONS / account_migration.relative_path):
                 await connection.exec_driver_sql(statement)
+            # This test now reads through the current model ORM.
+            recommendation = next(item for item in migrations if item.logical_id == "041-chat-model-recommendations")
+            for statement in _statements(MIGRATIONS / recommendation.relative_path):
+                await connection.exec_driver_sql(statement)
 
         backfilled = await repository.list_providers()
         assert [(p["id"], p["api_provider"], p["sort_order"]) for p in backfilled] == [

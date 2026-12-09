@@ -40,6 +40,9 @@ class AvailableModel(BaseModel):
     catalog_entry: dict | None = None
     provider_sort_order: int = 0
     sort_order: int = 0
+    recommend_rank: int | None = None
+    fallback_group: str | None = None
+    is_default_chat: bool = False
     model_kind: Literal["text", "image", "tts", "stt", "realtime", "embedding", "decision"] = "text"
     display_name: str
     provider: str | None = None
@@ -94,6 +97,9 @@ async def list_available_models(
                 "catalog_entry": m.get("catalog_entry"),
                 "provider_sort_order": m.get("provider_sort_order", 0),
                 "sort_order": m.get("sort_order", 0),
+                "recommend_rank": m.get("recommend_rank"),
+                "fallback_group": m.get("fallback_group"),
+                "is_default_chat": m.get("is_default_chat", False),
                 "display_name": m["display_name"],
                 "provider": provider.get("name") if provider else None,
                 "provider_api_key_configured": bool(provider and provider.get("has_api_key")),

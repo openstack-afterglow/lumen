@@ -17,6 +17,14 @@ Native chat, context, Decisions, image, audio and realtime requests can select a
 
 Migration 039 adds nullable `chat_agents.model_row_id`. Root and delegated agents use an exact pin if configured. Without a pin, a root run honors its explicit request; an agent's legacy default must resolve uniquely when used. The column has no catalog foreign key: removing a model cannot clear a pin and silently redirect an agent. Message history projects only the row ID from the run's frozen route, never provider credentials or the full snapshot.
 
+### Chat model recommendations and same-tier fallback
+
+Migration 041 adds ranking, a default and optional fallback groups to `llm_models`. Only the admin recommendation endpoint replaces this configuration. Rank/default constraints back the transaction, and no model names are seeded. Catalog rows expose the three attributes without changing display order, provider version hashes or admission by exact model row ID.
+
+Native durable chat freezes the chosen model's group at admission. Before any assistant output or tool call, a classified transient failure can advance to a distinct active, compatible same-group route in rank order. The attempt's encrypted journal records the exact next route and price snapshot atomically with `model_fallback`. Workers recheck credentials, caller scope, capabilities and credit bounds before new dispatch. A checkpoint replays the journaled selection/result and never reissues a started, unresolved attempt. Compaction, stateless and media transports do not switch models.
+
+Settled usage components and reservations use each attempted route's rates and attribution. Known rejections settle at zero; indeterminate attempts keep their holds. The assistant message retains its actual model name. Native `/v1/runs/{run_id}/events` exposes `model_fallback` as a named SSE event; message execution history likewise exposes the public activity. See [operations](docs/operations.md#chat-model-recommendations-migration-041).
+
 ### Dashboard Agent Vault
 
 Migration 040 makes MariaDB `memory_vault_notes` and immutable revisions the source of truth for both Agent Vault and chat memory. `/v1/vault` accepts only current, unrestricted human Keystone principals. A human reads only their global notes and notes in the selected project's verified domain; optional Vault project keys and agent roles are private subnamespaces, not OpenStack authority or shared storage.
@@ -145,7 +153,7 @@ The pre-rollout read-only baseline found Lumen `bc2fefd` (`v0.6.7`) and **26/26 
 
 Endpoint → account → credential is a private ownership hierarchy, not a cross-endpoint pool. Admission selects once using endpoint `explicit`, `priority` or `weighted` policy; priority sorts account priority, credential priority and IDs, while weighted selection uses account weight × credential weight. A secret-free `ProviderAuthRef` freezes provider/account/credential IDs, generation, auth mode, model ID and required operations. At every new I/O, current enabled state, expiry/cooldown, model/operation eligibility, ownership and generation are checked against that exact reference. A failed check never selects another account. `allowed_capabilities` are operation tags (`chat`, `responses`, `messages`, `count_tokens`, `embeddings`, `search`, `image`, `tts`, `stt`, `realtime`), not inferred model features; `null` is unrestricted and `[]` denies all. Allowed model IDs must belong to the endpoint.
 
-There is no same-request retry, shadow, fallback, credential rotation or engine switch after admission. Python resolves only the selected request-local secret; the converter performs at most one upstream send, rejects `single_attempt=false`, does not follow redirects and requires genuine stream terminals. Native Responses and Anthropic Messages/count_tokens retain native schemas where conversion would lose fidelity; converted chat/embedding paths use pinned Bifrost converters. Official direct OpenAI chat-shaped requests use Responses, custom OpenAI-compatible bases retain Chat Completions. Python owns public error mapping, durable provider-start/checkpoint/unknown classification and settlement. Ambiguous disconnects/truncation preserve unknown holds rather than replaying inference.
+Transport never retries, shadows, rotates credentials, or switches engines within an attempt. Only native durable chat may start a separate journaled attempt on an explicitly grouped model before output. Python resolves only the selected request-local secret; the converter performs at most one upstream send, rejects `single_attempt=false`, does not follow redirects and requires genuine stream terminals. Native Responses and Anthropic Messages/count_tokens retain native schemas where conversion would lose fidelity; converted chat/embedding paths use pinned Bifrost converters. Official direct OpenAI chat-shaped requests use Responses, custom OpenAI-compatible bases retain Chat Completions. Python owns public error mapping, durable provider-start/checkpoint/unknown classification and settlement. Ambiguous disconnects/truncation preserve unknown holds rather than replaying inference.
 
 Backend provenance is explicit: text converter `bifrost` plus pinned core version; direct media `lumen-media-direct:1`, search `lumen-search-http:1`, ChatGPT/Codex subscription `lumen-codex-http:1`. Direct paths share the exact selected credential/current-authority boundary and do not masquerade as Bifrost execution. ChatGPT explicit output caps/sampling are rejected before I/O; only implicit service defaults are omitted under frozen intent, and bounded Batch/agent use is excluded. Subscription protocol support is not provider permission for public multi-user pooling.
 
@@ -681,9 +689,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "a06f18cee8ea40a0bb088db453dd3f16a46d0d6cac829d25fd2a1322dc6a0cd9",
-  "reviewed_at": "2026-11-19T18:24:28Z",
-  "summary": "Review provider account and credential creation timestamps, UTC settlement allocation aggregation without a ledger join, admin API schemas and focused regressions; no migration or billing change"
+  "source_sha256": "749354960701bccca36a11a6c65eb762e678738b7698c00df3c40496429c9ea0",
+  "reviewed_at": "2026-12-09T10:04:29Z",
+  "summary": "Reviewed migration 041 and catalog recommendations, native pre-output model fallback authority, credit settlement, journal replay and public run activity; scoped verification covers MariaDB and synthetic providers."
 }
 ```
 <!-- architecture-review:end -->
