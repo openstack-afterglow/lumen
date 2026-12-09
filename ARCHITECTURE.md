@@ -6,7 +6,7 @@ Lumen은 owned provider transport(`provider_client` + private Bifrost converter)
 
 - Repository: https://github.com/openstack-afterglow/lumen
 - 분석 기준: `dev` branch, 현재 working tree source와 설정
-- 버전: package/runtime/lock/Kolla image default는 `0.6.21`(도메인 범위·도메인 크레딧 풀·개인/서비스 키·Agent Vault·이미지 토큰 단가·Gemini 호환; 릴리스 준비, 아직 발행·배포 전)이다. 현재 운영 버전은 불변 tag `0.6.20`(`d2751b6d`)이며 DMS Lab 컨트롤러 3대에 배포했다. protocol 2와 관리형 ClamAV는 유지하고 선택 도구 sandbox runtime은 끈 상태다. 0.6.21은 additive migration 036–040을 추가하며 schema-first 전환(drain → backup → migrate → 호환 writer 시작)과 혼합 writer 금지 조건을 그대로 따른다. 운영 수신증과 유료 SDK 호출 범위는 `docs/testing.md`에 기록한다. SDK·plugin·sandbox package 버전은 독립 계약을 유지한다.
+- 버전: package/runtime/lock/Kolla image default는 `0.6.22`(모델 추천·같은 그룹 fallback, 진행 중 run을 막지 않는 표시 순서 변경, 사용자 쿼터 지갑/도메인 풀 사용량 분리; 릴리스 준비, 아직 발행·배포 전)이다. 현재 운영 버전은 `0.6.21`이며 DMS Lab 컨트롤러 3대에 배포되어 있다. 0.6.22는 additive migration 041을 추가하며 schema-first 전환(drain → backup → migrate → 호환 writer 시작)과 혼합 writer 금지 조건을 따른다. 운영 수신증과 유료 SDK 호출 범위는 `docs/testing.md`에 기록한다.
 - 주요 실행 단위: FastAPI API(`lumen/main.py`), durable worker(`lumen/worker.py`), migration CLI(`lumen/scripts/migrate.py`), migration 이후 provider bootstrap CLI(`lumen/scripts/seed_providers.py`), 독립 `lumen-sdk`, 선택적 local Console(`lumen_console/`)
 
 짧게 말하면 대부분의 HTTP route는 인증·scope·입력 검증과 journal 조회만 담당하고, `chat_admission`이 실행에 필요한 권한·context·provider/model·extension snapshot을 고정한다. `durable_runs`가 MariaDB transaction으로 intent/run/event를 기록하고, worker가 lease를 획득해 provider·tool을 실행한다. Redis는 일반 run wakeup 최적화지만 realtime 한 번 쓰는 connect ticket에는 필수다. Realtime 예외는 API WebSocket process가 직접 lease를 소유하며 양방향 provider audio를 relay/정산한다.
@@ -689,9 +689,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "749354960701bccca36a11a6c65eb762e678738b7698c00df3c40496429c9ea0",
-  "reviewed_at": "2026-12-09T10:04:29Z",
-  "summary": "Reviewed migration 041 and catalog recommendations, native pre-output model fallback authority, credit settlement, journal replay and public run activity; scoped verification covers MariaDB and synthetic providers."
+  "source_sha256": "bfa96d803f687b246bd66d2590dcfc7e7b56eaae0d8926715103c8512f9112f8",
+  "reviewed_at": "2026-12-09T14:36:50Z",
+  "summary": "Release 0.6.22 integration: model recommendations (041) with same-group fallback, reorder without active-run fence, quota wallet/domain-pool usage split; version/CHANGELOG/Kolla tag bump; Drover branch excluded"
 }
 ```
 <!-- architecture-review:end -->
