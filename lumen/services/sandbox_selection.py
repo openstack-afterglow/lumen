@@ -26,6 +26,15 @@ class SandboxSelectionError(ValueError):
         self.code = code
 
 
+def _drover_managed_pools(config: RuntimeConfig) -> set[str]:
+    """Pools whose cluster Drover still owns: not selectable until a qualified generation is activated."""
+    names = set(getattr(config, "drover_managed_pools", ()) or ())
+    drover = getattr(config, "drover", None)
+    if drover is not None:
+        names.update(intent.pool_name for intent in drover.clusters)
+    return names
+
+
 def freeze_selection(names: list[str], *, config: RuntimeConfig | None = None) -> list[dict[str, str]]:
     if (not isinstance(names, list) or len(names) > 100
             or any(not isinstance(name, str) or not _NAME.fullmatch(name) for name in names)
@@ -38,9 +47,12 @@ def freeze_selection(names: list[str], *, config: RuntimeConfig | None = None) -
         raise SandboxSelectionError("sandbox_tool_unavailable")
     matches: dict[str, dict[str, str]] = {}
     wanted = set(names)
+    managed = _drover_managed_pools(config)
     try:
         for pool in config.pools:
             if not (pool.enabled and pool.role == "sandbox" and pool.backend == "kubernetes"):
+                continue
+            if pool.name in managed:
                 continue
             for profile in load_tool_manifest(pool.profile.tool_manifest_file, pool.profile.tool_manifest_sha256):
                 for definition in profile.tools:

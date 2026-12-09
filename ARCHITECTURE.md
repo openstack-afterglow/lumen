@@ -138,6 +138,10 @@ Sentinel mode alone sets zero command retries: lost replies and old-primary READ
 
 Playwright 및 향후 서버 사이드 MCP 툴은 상시 전용 서버 배포가 아닌, 연결된 Kubernetes 클러스터에서 생성되는 실행별 온디맨드 sandbox를 사용한다. Pinned tool manifest 기반의 비루트 경량 컨테이너가 run 단위로 필요한 stdio MCP subprocess만 지연 구동하며, 실행 완료/취소/만료 시 파드를 회수한다. 기존 Zun 1.40 영구 배포 및 zun_compute digest 패치 계획은 이 온디맨드 sandbox 구조로 전면 대체되었다.
 
+### Drover-managed sandbox creation
+
+Drover-managed sandbox pools may now start controller-only create/recovery before a Kubernetes provider exists. Redis assignment plus SQL pool fencing and additive migration 042 journal a stable cluster intent, one-shot submission and operation identity; ambiguous creates remain quarantined. These pools remain disabled for sandbox admission and tool discovery even after Drover reports success, until a separate trusted connection and qualification contract exists. Controller-only password and CA are excluded from shared API/worker config. A static pool with live resources blocks new admission and continues cleanup through its retained preflighted provider before conversion; missing or changed static profiles block startup. Drover cluster security and node setup remain Drover-owned.
+
 ### 0.6.8 qualification and rollout boundary (2026-10-14)
 
 This documentation/architecture evidence review records the integrated source's fresh local results: CPython3.12.13 service contract **3,179 passed / 344 deselected**, SDK **128 passed**, both Ruff scopes passed; disposable MariaDB/Redis integration **313 passed / 3,210 deselected**; disposable Compose system **31 passed** with locally built native arm64 API/worker/batch-worker/migrate images, synthetic Keystone/provider, MinIO, ClamAV and Postgres. Redacted gitleaks scanned the **55-file public diff with no findings**, not the whole repository. Detailed commands and receipt boundaries are in [testing](docs/testing.md#068-local-qualification-2026-10-14). These results do not establish CI, real IAM/provider or production-runtime acceptance.
@@ -689,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "f0881f7c94e9741374e931cd72c9444456b34e999a9bfac674e23581d0a5f6a3",
-  "reviewed_at": "2026-12-09T16:06:49Z",
-  "summary": "0.6.22 publication and rollout receipt recorded in CHANGELOG, ARCHITECTURE version line and docs/testing.md; no source change"
+  "source_sha256": "0600b0f23d2c114cbdaf487aea1ca67e9c187d57e0887d85ffe70600228067da",
+  "reviewed_at": "2026-12-09T16:35:44Z",
+  "summary": "Drover integration follow-up: CHANGELOG and OpenSpec notes; test fixture for two-phase Kubernetes cleanup; no further source change"
 }
 ```
 <!-- architecture-review:end -->

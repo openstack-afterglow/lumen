@@ -10,7 +10,20 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from decimal import Decimal
 
-from sqlalchemy import BIGINT, BOOLEAN, CHAR, INT, JSON, VARCHAR, CheckConstraint, DateTime, ForeignKey, Index, Numeric
+from sqlalchemy import (
+    BIGINT,
+    BOOLEAN,
+    CHAR,
+    INT,
+    JSON,
+    VARCHAR,
+    CheckConstraint,
+    DateTime,
+    ForeignKey,
+    ForeignKeyConstraint,
+    Index,
+    Numeric,
+)
 from sqlalchemy.dialects.mysql import MEDIUMTEXT
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -95,6 +108,62 @@ class ChatRuntimePool(Base):
         CheckConstraint("min_replicas >= 0 AND max_replicas >= min_replicas", name="ck_runtime_pool_replicas"),
         CheckConstraint(
             "workload_class IN ('online_text','online_media','batch')", name="ck_runtime_pool_workload_class"
+        ),
+    )
+
+
+class ChatRuntimeEnvironment(Base):
+    """One controller-managed cluster environment; the pool SQL lease remains authority."""
+
+    __tablename__ = "chat_runtime_environments"
+
+    deployment_id: Mapped[str] = mapped_column(VARCHAR(64), primary_key=True)
+    pool_name: Mapped[str] = mapped_column(VARCHAR(64), primary_key=True)
+    pool_id: Mapped[str] = mapped_column(CHAR(36), ForeignKey("chat_runtime_pools.id", ondelete="RESTRICT"), nullable=False)
+    active_generation: Mapped[int | None] = mapped_column(INT)
+    owner_fence: Mapped[int] = mapped_column(BIGINT, nullable=False, default=0, server_default="0")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now, onupdate=_now)
+
+    __table_args__ = (
+        Index("uq_runtime_environment_pool", "pool_id", unique=True),
+        CheckConstraint("owner_fence >= 0", name="ck_runtime_environment_fence"),
+        CheckConstraint("active_generation IS NULL OR active_generation > 0", name="ck_runtime_environment_active"),
+    )
+
+
+class ChatEnvironmentGeneration(Base):
+    """Immutable non-secret create identity; uncertain submissions are never reset."""
+
+    __tablename__ = "chat_environment_generations"
+
+    deployment_id: Mapped[str] = mapped_column(VARCHAR(64), primary_key=True)
+    pool_name: Mapped[str] = mapped_column(VARCHAR(64), primary_key=True)
+    generation: Mapped[int] = mapped_column(INT, primary_key=True)
+    intent_digest: Mapped[str] = mapped_column(CHAR(64), nullable=False)
+    idempotency_key: Mapped[str] = mapped_column(CHAR(36), nullable=False)
+    owner_project_id: Mapped[str] = mapped_column(VARCHAR(64), nullable=False)
+    state: Mapped[str] = mapped_column(VARCHAR(20), nullable=False, default="prepared", server_default="prepared")
+    cluster_id: Mapped[str | None] = mapped_column(VARCHAR(190))
+    operation_id: Mapped[str | None] = mapped_column(VARCHAR(190))
+    submitting_fence: Mapped[int | None] = mapped_column(BIGINT)
+    submitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    observed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now, onupdate=_now)
+
+    __table_args__ = (
+        Index("uq_environment_generation_key", "deployment_id", "pool_name", "idempotency_key", unique=True),
+        ForeignKeyConstraint(
+            ["deployment_id", "pool_name"],
+            ["chat_runtime_environments.deployment_id", "chat_runtime_environments.pool_name"],
+            ondelete="RESTRICT", name="fk_environment_generation_environment",
+        ),
+        CheckConstraint("generation > 0", name="ck_environment_generation_number"),
+        CheckConstraint("submitting_fence IS NULL OR submitting_fence > 0", name="ck_environment_generation_fence"),
+        CheckConstraint(
+            "state IN ('prepared','submitting','observing','qualified','active','draining','deleted','failed','unknown')",
+            name="ck_environment_generation_state",
         ),
     )
 

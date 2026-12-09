@@ -1106,3 +1106,104 @@ def test_managed_clamav_precheck_rejects_public_unpinned_or_unbounded_inputs(ove
     results = [environment.from_string("{{ " + expression + " }}").render(**values)
                for expression in task["ansible.builtin.assert"]["that"]]
     assert all(results) is accepted
+
+
+def test_drover_config_is_rendered_only_for_controller():
+    from jinja2 import meta
+
+    source = (ROLE_DIR / "templates" / "lumen.conf.j2").read_text(encoding="utf-8")
+    environment = _kolla_environment(_kolla_inventory())
+    environment.loader = jinja2.FileSystemLoader(ROLE_DIR / "templates")
+    names = meta.find_undeclared_variables(environment.parse(source))
+    defaults = yaml.safe_load((ROLE_DIR / "defaults" / "main.yml").read_text(encoding="utf-8"))
+    values = dict.fromkeys(names, "")
+    values.update(_resolved_kolla_defaults(set(names) & set(defaults)))
+    identity = {
+        "endpoint": "https://drover.test/v1", "auth_url": "https://keystone.test/v3",
+        "user_id": "lumen-service-user", "project_id": "lumen-service-project",
+        "password": {"file": "/etc/lumen/controller/drover/password"},
+        "ca_file": "/etc/lumen/controller/drover/ca.pem",
+        "clusters": [{"pool_name": "mcp", "generation": 1, "key_name": "lumen-sandbox-operator"}],
+    }
+    runtime = {"deployment_id": "test", "drover": identity, "pools": []}
+    values.update(lumen_runtime_enabled=True, lumen_runtime_config=runtime)
+    templates = {
+        False: environment.from_string(source),
+        True: environment.get_template("controller-lumen.conf.j2"),
+    }
+
+    def render(controller):
+        text = templates[controller].render(**{**values, "lumen_controller_config": not controller})
+        return text, json.loads(tomllib.loads(text)["lumen"]["runtime_config"])
+
+    shared_text, shared = render(False)
+    _, controller = render(True)
+    assert "drover" not in shared
+    assert "lumen-service-user" not in shared_text
+    assert "/etc/lumen/controller/drover/password" not in shared_text
+    assert "lumen-sandbox-operator" not in shared_text
+    assert shared["drover_managed_pools"] == ["mcp"]
+    assert controller.pop("drover") == identity
+    assert controller == shared
+    assert runtime["drover"] == identity
+    values["lumen_runtime_config"] = {"deployment_id": "test", "pools": []}
+    _, ordinary = render(False)
+    assert ordinary == {
+        "deployment_id": "test", "pools": [], "enabled": True,
+        "listen_host": values["lumen_controller_listen_address"],
+        "listen_port": values["lumen_controller_listen_port"],
+    }
+    values["lumen_runtime_config"]["drover_managed_pools"] = ["unbound"]
+    assert render(False)[1] == ordinary
+
+
+def test_drover_controller_mount_keeps_service_environment_and_secret_isolation():
+    resolved = _resolved_kolla_defaults({"lumen_services", "lumen_service_environments"}, {
+        "lumen_runtime_enabled": True,
+        "lumen_runtime_config": {"drover": {"user_id": "lumen-service-user"}},
+    })
+    services = resolved["lumen_services"]
+    controller = services["lumen-controller"]
+    assert controller["user"] == "0"
+    assert "/etc/kolla/lumen/controller-lumen.conf:/etc/lumen/lumen.conf:ro" in controller["volumes"]
+    assert "/etc/kolla/lumen/controller:/etc/lumen/controller:ro" in controller["volumes"]
+    for service in ("lumen-api", "lumen-worker"):
+        assert "/etc/kolla/lumen/lumen.conf:/etc/lumen/lumen.conf:ro" in services[service]["volumes"]
+        assert not any("controller-lumen.conf" in volume or "/etc/kolla/lumen/controller:" in volume
+                       or "/drover/" in volume for volume in services[service]["volumes"])
+        assert not any("DROVER" in key for key in resolved["lumen_service_environments"][service])
+    assert resolved["lumen_service_environments"]["lumen-controller"]["LUMEN_CONFIG_FILE"] == "/etc/lumen/lumen.conf"
+    config_tasks = yaml.safe_load((ROLE_DIR / "tasks/config.yml").read_text(encoding="utf-8"))
+    render = next(task for task in config_tasks if task["name"] == "Config | Render controller-only Drover runtime config")
+    assert render["no_log"] is True
+    assert render["ansible.builtin.template"]["mode"] == "0400"
+    assert render["ansible.builtin.template"]["owner"] == render["ansible.builtin.template"]["group"] == "root"
+    assert render["ansible.builtin.template"]["src"] == "controller-lumen.conf.j2"
+
+
+def test_drover_only_config_changes_recreate_only_controller():
+    tasks = yaml.safe_load((ROLE_DIR / "tasks/start.yml").read_text(encoding="utf-8"))
+    controller_stat = next(task for task in tasks
+                           if task["name"] == "Start | Stat controller-only Drover config file")
+    assert controller_stat["ansible.builtin.stat"]["path"] == "{{ lumen_config_dir }}/controller-lumen.conf"
+    assert controller_stat["register"] == "lumen_controller_config_stat"
+    assert "lumen_runtime_enabled | bool" in controller_stat["when"]
+    assert "lumen_runtime_config.get('drover') is not none" in controller_stat["when"]
+    start = next(task for task in tasks if task["name"] == "Start | Start Lumen containers")
+    label = start["community.docker.docker_container"]["labels"]["config_hash"]
+    environment = _kolla_environment(_kolla_inventory())
+    template = environment.from_string(label)
+
+    def checksum(service, *, drover=True, controller_hash="controller-first", shared_hash="shared"):
+        return template.render(
+            item={"key": service}, lumen_runtime_enabled=True,
+            lumen_runtime_config={"drover": {"user_id": "service-user"}} if drover else {},
+            lumen_config_stat={"stat": {"checksum": shared_hash}},
+            lumen_controller_config_stat={"stat": {"checksum": controller_hash}},
+        )
+
+    assert checksum("lumen-controller") == "controller-first"
+    assert checksum("lumen-controller", controller_hash="controller-second") == "controller-second"
+    for service in ("lumen-api", "lumen-worker"):
+        assert checksum(service) == checksum(service, controller_hash="controller-second") == "shared"
+    assert checksum("lumen-controller", drover=False) == "shared"
