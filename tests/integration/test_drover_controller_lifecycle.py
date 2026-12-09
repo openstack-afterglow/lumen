@@ -250,7 +250,9 @@ async def test_live_static_cutover_reconciles_real_deletion_before_drover_create
             assert ref.provider_id == "old-owned-pod"
             self.deletes += 1
             self.absent = True
-            return DeleteResult(absent=False)
+            # The first delete is asynchronous; once the Pod is observed absent the controller repeats
+            # the delete to remove its UID-bound Secret, policy and Service, which now completes.
+            return DeleteResult(absent=self.deletes > 1)
 
         def observe(self, ref):
             assert self.absent
