@@ -694,8 +694,8 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 {
   "schema_version": 1,
   "source_sha256": "6c4b402f550e2bc7bce4e4ab4f694f441795ad2b0aa4844d637c75e71b93e4c4",
-  "reviewed_at": "2026-12-10T16:48:57Z",
-  "summary": "0.6.26 release bump: version, lock, Kolla image default, CHANGELOG, ARCHITECTURE; no schema change"
+  "reviewed_at": "2026-12-10T17:59:55Z",
+  "summary": "0.6.26 rollout receipt: docs/testing.md and CHANGELOG only; no source change"
 }
 ```
 <!-- architecture-review:end -->

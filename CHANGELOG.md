@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.26 — 2026-12-10 (release candidate; publication and deployment receipt in docs/testing.md)
+## 0.6.26 — 2026-12-10 (published 17:20 UTC; deployed to DMS Lab 17:23–17:29 UTC; receipt in docs/testing.md)
 
 - **릴리스 / Release:** Afterglow 1.37.2와 함께 발행·배포한다. / Ships with Afterglow 1.37.2.
 - **DB 영향 / Database impact:** 없음 / None.
