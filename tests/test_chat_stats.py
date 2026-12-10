@@ -89,7 +89,7 @@ class TestStatsBundle:
         assert resp.status_code == 200
         assert captured["rng"] == "30d"
 
-    async def test_bundle_returns_display_names_for_user_and_project(self, admin_client, mock_conn, monkeypatch):
+    async def test_bundle_names_users_and_projects_with_the_service_identity(self, admin_client, monkeypatch):
         async def _empty(*_args, **_kwargs):
             return []
 
@@ -97,20 +97,49 @@ class TestStatsBundle:
             return [{"user_id": "u1", "total_tokens": 42}]
 
         async def projects(*_args, **_kwargs):
-            return ["p1"]
+            return ["p1", "p2"]
 
         for name in ("overview", "by_model", "monthly", "timeseries", "by_api_key"):
             monkeypatch.setattr(stats_service, name, _empty)
         monkeypatch.setattr(stats_service, "by_user", users)
         monkeypatch.setattr(stats_service, "projects_with_usage", projects)
-        mock_conn.identity.users.return_value = [SimpleNamespace(id="u1", name="홍길동")]
-        mock_conn.identity.projects.return_value = [SimpleNamespace(id="p1", name="개발 프로젝트")]
+
+        def get_project(project_id):
+            if project_id == "p2":
+                raise RuntimeError("keystone timeout")
+            return SimpleNamespace(id=project_id, name="개발 프로젝트")
+
+        ks = SimpleNamespace(
+            users=SimpleNamespace(get=lambda user_id: SimpleNamespace(id=user_id, name="홍길동", email=None, domain_id=None)),
+            domains=SimpleNamespace(get=lambda domain_id: SimpleNamespace(id=domain_id, name="d")),
+            projects=SimpleNamespace(get=get_project),
+        )
+        monkeypatch.setattr(auth, "_get_admin_ks_client", lambda: ks)
 
         response = await admin_client.get(_URL)
 
+        # The caller's token is not allowed to list users or projects, so names come one by one.
         assert response.status_code == 200
         assert response.json()["by_user"][0]["user_name"] == "홍길동"
-        assert response.json()["projects"] == [{"id": "p1", "name": "개발 프로젝트"}]
+        assert response.json()["projects"] == [{"id": "p1", "name": "개발 프로젝트"}, {"id": "p2", "name": None}]
+
+    async def test_user_limit_zero_skips_the_per_user_aggregate(self, admin_client, monkeypatch):
+        calls = []
+
+        async def _empty(*_args, **_kwargs):
+            return []
+
+        async def users(*_args, **_kwargs):
+            calls.append("by_user")
+            return []
+
+        for name in ("overview", "by_model", "monthly", "timeseries", "by_api_key", "projects_with_usage"):
+            monkeypatch.setattr(stats_service, name, _empty)
+        monkeypatch.setattr(stats_service, "by_user", users)
+
+        response = await admin_client.get(f"{_URL}?user_limit=0")
+
+        assert response.status_code == 200 and response.json()["by_user"] == [] and calls == []
 
 
 class TestStatsUsers:
