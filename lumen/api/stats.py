@@ -7,17 +7,14 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import TYPE_CHECKING, Literal
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from lumen import auth
-from lumen.auth import get_os_conn, require_admin
+from lumen.auth import require_admin
 from lumen.services import admin_usage, credit
 from lumen.services import stats as stats_service
-
-if TYPE_CHECKING:
-    import openstack
 
 logger = logging.getLogger(__name__)
 
@@ -30,32 +27,6 @@ _BUCKETS = ("5m", "15m", "hour", "day", "month")
 def _norm_range(value: str) -> str:
     return value if value in _RANGES else "all"
 
-
-async def _identity_names(
-    conn: openstack.connection.Connection, *, user_ids: set[str], project_ids: set[str]
-) -> tuple[dict[str, str], dict[str, str]]:
-    """Resolve aggregate identities once; preserve opaque IDs if Keystone is unavailable."""
-
-    def lookup() -> tuple[dict[str, str], dict[str, str]]:
-        users: dict[str, str] = {}
-        projects: dict[str, str] = {}
-        try:
-            for user in conn.identity.users():
-                if user.id in user_ids and getattr(user, "name", None):
-                    users[user.id] = user.name
-        except Exception:
-            logger.warning("chat statistics user-name lookup failed", exc_info=True)
-        try:
-            for project in conn.identity.projects():
-                if project.id in project_ids and getattr(project, "name", None):
-                    projects[project.id] = project.name
-        except Exception:
-            logger.warning("chat statistics project-name lookup failed", exc_info=True)
-        return users, projects
-
-    if not user_ids and not project_ids:
-        return {}, {}
-    return await asyncio.to_thread(lookup)
 
 
 _IDENTITY_WORKERS = 8
@@ -119,13 +90,49 @@ async def _user_identities(user_ids: set[str]) -> dict[str, dict]:
     return await asyncio.to_thread(lookup)
 
 
+async def _project_names(project_ids: set[str]) -> dict[str, str]:
+    """Project display names by id with the service identity (the caller token may not list projects)."""
+    if not project_ids:
+        return {}
+
+    def lookup() -> dict[str, str]:
+        from concurrent.futures import ThreadPoolExecutor
+
+        try:
+            ks = auth._get_admin_ks_client()
+        except Exception:
+            logger.warning("chat statistics identity client unavailable", exc_info=True)
+            return {}
+
+        def one(project_id: str) -> tuple[str, str | None]:
+            try:
+                return project_id, getattr(ks.projects.get(project_id), "name", None) or None
+            except Exception:
+                logger.warning("chat statistics project lookup failed", exc_info=True)
+                return project_id, None
+
+        with ThreadPoolExecutor(max_workers=_IDENTITY_WORKERS) as pool:
+            return {pid: name for pid, name in pool.map(one, sorted(project_ids)) if name}
+
+    return await asyncio.to_thread(lookup)
+
+
+async def _identity_names(*, user_ids: set[str], project_ids: set[str]) -> tuple[dict[str, str], dict[str, str]]:
+    """Display names for aggregate identities; ids stay opaque when Keystone cannot name them."""
+    users, projects = await asyncio.gather(_user_identities(user_ids), _project_names(project_ids))
+    return {uid: item["user_name"] for uid, item in users.items() if item.get("user_name")}, projects
+
+
+async def _no_rows() -> list:
+    return []
+
+
 @router.get("/admin/stats")
 async def get_stats(
     range: str = Query(default="all"),
     project_id: str | None = Query(default=None),
-    user_limit: int = Query(default=20, ge=1, le=200),
+    user_limit: int = Query(default=20, ge=0, le=200),
     bucket: str = Query(default="month"),
-    conn: openstack.connection.Connection = Depends(get_os_conn),
 ):
     """Dashboard aggregates enriched with the matching Keystone display names."""
     rng = _norm_range(range)
@@ -136,12 +143,11 @@ async def get_stats(
         stats_service.by_model(rng, pid),
         stats_service.monthly(rng, pid),
         stats_service.timeseries(b, rng, pid),
-        stats_service.by_user(rng, pid, limit=user_limit),
+        stats_service.by_user(rng, pid, limit=user_limit) if user_limit else _no_rows(),
         stats_service.by_api_key(rng, pid),
         stats_service.projects_with_usage(rng),
     )
     user_names, project_names = await _identity_names(
-        conn,
         user_ids={row["user_id"] for row in users if row.get("user_id")},
         project_ids=set(projects),
     )
@@ -182,13 +188,12 @@ async def get_stats_users(
     project_id: str | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
-    conn: openstack.connection.Connection = Depends(get_os_conn),
 ):
     """Paginated user aggregates enriched with display names."""
     rng = _norm_range(range)
     users = await stats_service.by_user(rng, project_id or None, limit=limit, offset=offset)
     user_names, _ = await _identity_names(
-        conn, user_ids={row["user_id"] for row in users if row.get("user_id")}, project_ids=set()
+        user_ids={row["user_id"] for row in users if row.get("user_id")}, project_ids=set()
     )
     return {"users": [{**row, "user_name": user_names.get(row["user_id"])} for row in users]}
 

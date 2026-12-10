@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import logging
+import threading
 from dataclasses import dataclass
 from typing import Literal, NotRequired, TypedDict
 from urllib.parse import quote, urlencode
@@ -72,22 +73,43 @@ def cache_mode(
 _KEYSTONE_ADMIN_TIMEOUT_SECONDS = 15
 
 
+_admin_ks_lock = threading.Lock()
+_admin_ks_cached: tuple[tuple, object] | None = None
+
+
 def _get_admin_ks_client():
+    """Process-wide admin Keystone client.
+
+    Every request validates tokens and reads directory state with this identity. Building a client per
+    call meant a fresh password authentication (CPU-heavy hashing in Keystone, ~0.6 s) each time, which
+    saturated Keystone when a page issued several requests at once. The session keeps and renews its
+    token itself; the client is rebuilt only if any credential setting changes.
+    """
+    global _admin_ks_cached
     from keystoneauth1 import session as ks_session
     from keystoneauth1.identity import v3
     from keystoneclient.v3 import client as ks_client
 
     settings = get_settings()
-    auth = v3.Password(
-        auth_url=settings.keystone_auth_url,
-        username=settings.keystone_admin_username,
-        password=settings.keystone_admin_password,
-        project_name=settings.keystone_admin_project,
-        user_domain_name=settings.keystone_domain,
-        project_domain_name=settings.keystone_domain,
+    key = (
+        settings.keystone_auth_url, settings.keystone_admin_username, settings.keystone_admin_password,
+        settings.keystone_admin_project, settings.keystone_domain, settings.verify,
     )
-    session = ks_session.Session(auth=auth, verify=settings.verify, timeout=_KEYSTONE_ADMIN_TIMEOUT_SECONDS)
-    return ks_client.Client(session=session)
+    with _admin_ks_lock:
+        if _admin_ks_cached is not None and _admin_ks_cached[0] == key:
+            return _admin_ks_cached[1]
+        auth = v3.Password(
+            auth_url=settings.keystone_auth_url,
+            username=settings.keystone_admin_username,
+            password=settings.keystone_admin_password,
+            project_name=settings.keystone_admin_project,
+            user_domain_name=settings.keystone_domain,
+            project_domain_name=settings.keystone_domain,
+        )
+        session = ks_session.Session(auth=auth, verify=settings.verify, timeout=_KEYSTONE_ADMIN_TIMEOUT_SECONDS)
+        client = ks_client.Client(session=session)
+        _admin_ks_cached = (key, client)
+        return client
 
 
 def _identity_collection(ks, path: str, key: str) -> list[dict]:
