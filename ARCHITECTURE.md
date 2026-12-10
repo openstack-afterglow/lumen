@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "d00fcc8406898a505d8cab9e565f2b8eebc473b6f204829685047c14f2ddbee8",
-  "reviewed_at": "2026-12-10T15:19:50Z",
-  "summary": "0.6.24 rollout receipt: publication, rolling controller rollout, verification limits"
+  "source_sha256": "b7ab96423186aa2f503d0e07985b9f93a62375e4502500ea1b37a610f8334e09",
+  "reviewed_at": "2026-12-10T15:30:20Z",
+  "summary": "user-usage identity: Keystone service-identity per-user lookup, email/domain/status fields, docs; no schema change"
 }
 ```
 <!-- architecture-review:end -->
