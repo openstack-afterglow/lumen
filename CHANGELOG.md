@@ -1,8 +1,8 @@
 # Changelog
 
-## 0.6.24 — 2026-12-10 (release candidate; publication and deployment receipt in docs/testing.md)
+## 0.6.24 — 2026-12-10 (published and deployed)
 
-- **릴리스 / Release:** Afterglow 1.37.0과 함께 발행·배포한다. 이전 버전 0.6.23은 모델 등급 화면과 호환되고, Afterglow 1.37.0은 이 버전의 `user-usage`·`domain-usage`가 필요하다. / Ships with Afterglow 1.37.0. Afterglow 1.37.0 needs this version's `user-usage` and `domain-usage` routes; 0.6.23 stays compatible with the previous Afterglow screens.
+- **릴리스 / Release:** 불변 tag `0.6.24`(`21b5a6d2`)를 발행하고 DMS Lab 세 컨트롤러에 2026-12-10 15:03–15:09 UTC에 배포했다(Afterglow 1.37.0은 15:09–15:17 UTC). 수신증은 `docs/testing.md`에 있다. / Published immutable tag `0.6.24` (`21b5a6d2`) and deployed it to the three DMS Lab controllers on 2026-12-10 between 15:03 and 15:09 UTC (Afterglow 1.37.0 between 15:09 and 15:17 UTC); the receipt is in `docs/testing.md`. Originally planned: Afterglow 1.37.0과 함께 발행·배포한다. 이전 버전 0.6.23은 모델 등급 화면과 호환되고, Afterglow 1.37.0은 이 버전의 `user-usage`·`domain-usage`가 필요하다. / Ships with Afterglow 1.37.0. Afterglow 1.37.0 needs this version's `user-usage` and `domain-usage` routes; 0.6.23 stays compatible with the previous Afterglow screens.
 - **DB 영향 / Database impact:** 없음(migration 변경 없음, 읽기 전용 집계). / None: no migration, read-only aggregates.
 
 - **한국어 — 관리자 사용자·도메인 통계:** `GET /v1/admin/stats/user-usage`가 도메인을 고르지 않아도 이번 달(또는 7·30·90일) 상위 사용자와 서비스 키를 토큰·요청·대화·크레딧·월/주 한도와 함께 반환하고, `GET /v1/admin/stats/domain-usage`가 도메인별 사용량과 선불 풀을 반환한다. 서비스 키는 `lumen:key:<id>` 행위자로 사용자 행처럼 나오며 개인 한도는 없다. 저장소 장애는 빈 목록이 아니라 503이다. DB 변경 없음.
