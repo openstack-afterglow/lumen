@@ -7,6 +7,8 @@
 | GET | `/v1/admin/agent-project-quotas/{project_id}` | Get Project Agent Quota | Keystone (X-Auth-Token), Keystone (Bearer) | — | — | 200 | `get_project_agent_quota_v1_admin_agent_project_quotas__project_id__get` |
 | PUT | `/v1/admin/agent-project-quotas/{project_id}` | Set Project Agent Quota | Keystone (X-Auth-Token), Keystone (Bearer) | — | [ProjectAgentQuotaBody](schemas.md#projectagentquotabody) | 200 | `set_project_agent_quota_v1_admin_agent_project_quotas__project_id__put` |
 | PUT | `/v1/admin/memory-model` | Set Memory Model | Keystone (X-Auth-Token), Keystone (Bearer) | — | [MemoryModelRequest](schemas.md#memorymodelrequest) | 204 | `set_memory_model_v1_admin_memory_model_put` |
+| GET | `/v1/admin/model-tiers` | Get Model Tiers | Keystone (X-Auth-Token), Keystone (Bearer) | — | — | 200 | `get_model_tiers_v1_admin_model_tiers_get` |
+| PUT | `/v1/admin/model-tiers` | Set Model Tiers | Keystone (X-Auth-Token), Keystone (Bearer) | — | application/json | 204 | `set_model_tiers_v1_admin_model_tiers_put` |
 | GET | `/v1/admin/models` | List Models | Keystone (X-Auth-Token), Keystone (Bearer) | — | — | 200 | `list_models_v1_admin_models_get` |
 | POST | `/v1/admin/models` | Create Model | Keystone (X-Auth-Token), Keystone (Bearer) | — | [ModelCreateRequest](schemas.md#modelcreaterequest) | 201 | `create_model_v1_admin_models_post` |
 | GET | `/v1/admin/models/native-catalog` | Get Native Catalog | Keystone (X-Auth-Token), Keystone (Bearer) | — | — | 200 | `get_native_catalog_v1_admin_models_native_catalog_get` |

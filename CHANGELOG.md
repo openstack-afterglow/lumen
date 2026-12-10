@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **한국어 — 관리자 사용자·도메인 통계:** `GET /v1/admin/stats/user-usage`가 도메인을 고르지 않아도 이번 달(또는 7·30·90일) 상위 사용자와 서비스 키를 토큰·요청·대화·크레딧·월/주 한도와 함께 반환하고, `GET /v1/admin/stats/domain-usage`가 도메인별 사용량과 선불 풀을 반환한다. 서비스 키는 `lumen:key:<id>` 행위자로 사용자 행처럼 나오며 개인 한도는 없다. 저장소 장애는 빈 목록이 아니라 503이다. DB 변경 없음.
+- **English — Administrator user and domain statistics:** `GET /v1/admin/stats/user-usage` returns the top users and service keys for this month (or 7, 30 or 90 days) with tokens, requests, conversations, credits and the monthly/weekly limits without choosing a domain, and `GET /v1/admin/stats/domain-usage` returns each domain's usage and prepaid pool. A service key appears as a user row (`lumen:key:<id>`) without a personal limit. Storage failures are 503, never an empty list. No database change.
+
 ## 0.6.23 — 2026-12-09 (published and deployed; sandbox runtime and Drover remain off)
 
 - **릴리스 / Release:** 불변 tag `0.6.23`(`176242be`)을 발행하고 DMS Lab 세 컨트롤러에 2026-12-09 18:22 UTC에 배포했다(Afterglow 1.36.1은 18:36 UTC). 수신증은 `docs/testing.md`에 있다. / Published immutable tag `0.6.23` (`176242be`) and deployed it to the three DMS Lab controllers on 2026-12-09 at 18:22 UTC (Afterglow 1.36.1 at 18:36 UTC); the receipt is in `docs/testing.md`. Originally planned: Afterglow 1.36.1과 함께 발행·배포한다. additive migration 042(Drover 저널)와 043(모델 등급)을 적용하며 제거되는 DB 객체는 없다. / Released and deployed together with Afterglow 1.36.1. Applies additive migrations 042 (Drover journal) and 043 (model tiers); no DB object is removed.

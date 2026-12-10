@@ -551,6 +551,8 @@ API 키 발급·목록·이름·owner 한도 관리는 Keystone-only이며 curre
 
 - 당월·당주 키 관리 뷰: `GET /v1/api-keys` 및 `GET /v1/admin/api-keys`는 zero-usage 키를 포함하는 현재 기간 한도/사용량 관리 프로젝션이다.
 - 본인 사용량 요약: `GET /v1/usage`는 `month_credited_cost`, `week_credited_cost`, `quota_used`, `quota_max`, `quota_weekly_max`와 `view`, `by_payer`를 함께 반환한다. 독립 주간 ceiling이 없을 때 `quota_weekly_max=0`이지만 월 ceiling은 계속 강제된다.
+- 관리자 사용자·서비스 키 사용량: `GET /v1/admin/stats/user-usage`는 필터 없이 기간(`period=month|7d|30d|90d`, 기본은 쿼터와 같은 이번 달 UTC), `domain_id`, `sort=cost|tokens|requests`, `limit`(1–100), `offset`을 받아 상위 행위자를 반환한다. 각 항목은 `user_id`, `user_name`, `kind=user|service_key`, 사용 도메인 `domain_ids`, 입력·출력·전체 토큰, 요청·대화 수, `credited_cost`, `raw_cost`, 도메인 풀 부담분 `domain_credited_cost`, `last_used_at`과 사용자의 유효 월·주 한도·출처·이번 달/주 사용량 `quota`를 담는다. 서비스 키는 장부의 `lumen:key:<id>` 행위자라 키 이름·prefix·소유 도메인이 `service_key`에 나오고 `quota`는 `null`이다(한도는 도메인이 키별로 관리). `system` source는 제외하고 `has_more`로 다음 페이지를 알린다. 저장소 장애는 503이다. 한도 편집은 기존 `PUT/DELETE /v1/admin/quotas/{user_id}`를 쓴다.
+- 관리자 도메인 사용량: `GET /v1/admin/stats/domain-usage?period=`는 사용량이 있거나 선불 풀이 있는 모든 도메인의 토큰·요청·크레딧, 풀 부담분, 활성 사용자·서비스 키 수와 `pool`(없으면 `null`)을 반환한다. 도메인 정보가 기록되기 전의 행은 `domain_id=null` 그룹이다. 도메인별 사용자는 `user-usage?domain_id=`로 읽는다.
 - 관리자 사용자 상세: `GET /v1/admin/stats/users/{user_id}`는 `range=7d|30d|90d|1y|all`, 선택적 `source=web|api`, `before_id`, `limit`을 받고 기간 metadata, 전체·모델별·source별 aggregate와 timestamp/token/raw USD/credited cost/API-key attribution을 포함한 immutable ledger page를 반환한다.
 - 이력 사용량 Surface: `GET /v1/usage/keys` (기간별 historical 집계) 및 `GET /v1/usage/records` (레코드 커서 조회)는 Keystone 세션 전용이며 당월 관리 뷰와 구별된다. API 키(개인·서비스·Gateway)는 403 `keystone_session_required`다.
 

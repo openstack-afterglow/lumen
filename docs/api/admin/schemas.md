@@ -155,6 +155,8 @@ Live provider IDs with reviewed native metadata, or unannotated compatible IDs.
 | `sort_order` | integer | no | `0` | Sort Order |
 | `display_name` | string \| null | yes | — | Display Name |
 | `is_active` | boolean | yes | — | Is Active |
+| `tiers` | array of [ModelTierMembership](#modeltiermembership) | no | — | Tiers |
+| `role_defaults` | array of string | no | — | Role Defaults |
 | `is_title_model` | boolean | no | `false` | Is Title Model |
 | `is_memory_model` | boolean | no | `false` | Is Memory Model |
 | `input_price_per_million` | string \| null | no | — | Input Price Per Million |
@@ -177,6 +179,13 @@ Live provider IDs with reviewed native metadata, or unannotated compatible IDs.
 | `domain_billing` | map of any \| null | no | — | Domain Billing |
 | `created_at` | string \| null | yes | — | Created At |
 | `updated_at` | string \| null | yes | — | Updated At |
+
+### ModelTierMembership
+
+| Field | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `tier` | enum: `exp`, `slow`, `default`, `smol` | yes | — | Tier |
+| `position` | integer | yes | — | Position |
 
 ### ModelUpdateRequest
 
