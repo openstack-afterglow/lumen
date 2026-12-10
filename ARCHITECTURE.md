@@ -6,7 +6,7 @@ Lumen은 owned provider transport(`provider_client` + private Bifrost converter)
 
 - Repository: https://github.com/openstack-afterglow/lumen
 - 분석 기준: `dev` branch, 현재 working tree source와 설정
-- 버전: package/runtime/lock/Kolla image default는 `0.6.23`(모델 등급 `exp`/`slow`/`default`/`smol`과 omp식 fallback 체인·역할별 기본 모델, 네이티브 모델 목록 2026-12-09.1, 휴면 Drover 통합)이다. 불변 tag `0.6.23`(`176242be`)을 2026-12-09 DMS Lab 컨트롤러 3대에 배포했다. 운영 수신증은 `docs/testing.md`에 기록한다. 0.6.23은 additive migration 042·043을 추가했으며 schema-first 전환(drain → backup → migrate → 호환 writer 시작)과 혼합 writer 금지 조건을 따랐다. 모델 등급 API는 0.6.22의 모델 추천 API를 대체하므로 Afterglow 1.36.1과 함께 배포한다. 선택 도구 sandbox runtime과 Drover 활성화는 끈 상태다.
+- 버전: package/runtime/lock/Kolla image default는 `0.6.24`(관리자 사용자·도메인 사용량 통계 `GET /v1/admin/stats/user-usage`·`domain-usage`, DB 변경 없음; 릴리스 준비, 발행·배포 수신증은 `docs/testing.md`에 기록)이다. 직전 `0.6.23`(`176242be`)은 모델 등급 `exp`/`slow`/`default`/`smol`과 omp식 fallback 체인·역할별 기본 모델, 네이티브 모델 목록 2026-12-09.1, 휴면 Drover 통합(additive migration 042·043)을 2026-12-09 DMS Lab 컨트롤러 3대에 배포했다. 0.6.24는 migration이 없어 컨트롤러별 rolling reconfigure로 배포하며 Afterglow 1.37.0의 사용자·도메인 통계 화면과 함께 나간다. 선택 도구 sandbox runtime과 Drover 활성화는 끈 상태다.
 - 주요 실행 단위: FastAPI API(`lumen/main.py`), durable worker(`lumen/worker.py`), migration CLI(`lumen/scripts/migrate.py`), migration 이후 provider bootstrap CLI(`lumen/scripts/seed_providers.py`), 독립 `lumen-sdk`, 선택적 local Console(`lumen_console/`)
 
 짧게 말하면 대부분의 HTTP route는 인증·scope·입력 검증과 journal 조회만 담당하고, `chat_admission`이 실행에 필요한 권한·context·provider/model·extension snapshot을 고정한다. `durable_runs`가 MariaDB transaction으로 intent/run/event를 기록하고, worker가 lease를 획득해 provider·tool을 실행한다. Redis는 일반 run wakeup 최적화지만 realtime 한 번 쓰는 connect ticket에는 필수다. Realtime 예외는 API WebSocket process가 직접 lease를 소유하며 양방향 provider audio를 relay/정산한다.
@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "851a123b4c66876c5432e7e1d55258751ac50432b30f27978df2facc5a951c00",
-  "reviewed_at": "2026-12-10T13:45:00Z",
-  "summary": "Administrator user/domain usage statistics: admin_usage service, stats routes, ARCHITECTURE row, api-reference, regenerated OpenAPI reference, tests; no schema change"
+  "source_sha256": "d00fcc8406898a505d8cab9e565f2b8eebc473b6f204829685047c14f2ddbee8",
+  "reviewed_at": "2026-12-10T14:09:41Z",
+  "summary": "0.6.24 release bump: version, lock, Kolla image default, CHANGELOG, ARCHITECTURE; no schema change"
 }
 ```
 <!-- architecture-review:end -->
