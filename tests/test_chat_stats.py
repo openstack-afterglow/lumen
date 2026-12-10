@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from lumen.services import admin_usage, credit
 from lumen.services import stats as stats_service
 
 _URL = "/api/v1/chat/admin/stats"
@@ -248,3 +249,72 @@ class TestAccessPathStats:
 
     async def test_timeseries_forbidden_for_non_admin(self, non_admin_client):
         assert (await non_admin_client.get(f"{_URL}/timeseries")).status_code == 403
+
+
+class TestAdminUsageViews:
+    async def test_usage_views_forbidden_for_non_admin(self, non_admin_client):
+        assert (await non_admin_client.get(f"{_URL}/user-usage")).status_code == 403
+        assert (await non_admin_client.get(f"{_URL}/domain-usage")).status_code == 403
+
+    async def test_user_usage_needs_no_filter_and_names_people_and_service_keys(
+        self, admin_client, mock_conn, monkeypatch
+    ):
+        captured = {}
+
+        async def fake_user_usage(**kwargs):
+            captured.update(kwargs)
+            return {
+                "items": [
+                    {"user_id": "u1", "kind": "user", "service_key": None},
+                    {"user_id": "lumen:key:7", "kind": "service_key",
+                     "service_key": {"api_key_id": 7, "name": "nightly batch"}},
+                    {"user_id": "lumen:key:8", "kind": "service_key", "service_key": {"api_key_id": 8, "name": None}},
+                ],
+            }
+
+        monkeypatch.setattr(admin_usage, "user_usage", fake_user_usage)
+        mock_conn.identity.users.return_value = [SimpleNamespace(id="u1", name="홍길동")]
+
+        response = await admin_client.get(f"{_URL}/user-usage")
+
+        assert response.status_code == 200
+        assert captured == {"period": "month", "domain_id": None, "sort": "cost", "limit": 25, "offset": 0}
+        assert [item["user_name"] for item in response.json()["items"]] == ["홍길동", "nightly batch", None]
+
+    async def test_user_usage_forwards_filters_and_rejects_unknown_choices(self, admin_client, monkeypatch):
+        captured = {}
+
+        async def fake_user_usage(**kwargs):
+            captured.update(kwargs)
+            return {"items": []}
+
+        monkeypatch.setattr(admin_usage, "user_usage", fake_user_usage)
+
+        ok = await admin_client.get(f"{_URL}/user-usage?period=30d&domain_id=d1&sort=tokens&limit=100&offset=50")
+        assert ok.status_code == 200
+        assert captured == {"period": "30d", "domain_id": "d1", "sort": "tokens", "limit": 100, "offset": 50}
+        for query in ("period=all", "sort=name", "limit=101", "limit=0", "offset=-1", "domain_id="):
+            assert (await admin_client.get(f"{_URL}/user-usage?{query}")).status_code == 422
+
+    async def test_storage_failure_is_503_not_an_empty_list(self, admin_client, monkeypatch):
+        async def down(**_kwargs):
+            raise credit.ChatStorageUnavailable("down")
+
+        monkeypatch.setattr(admin_usage, "user_usage", down)
+        monkeypatch.setattr(admin_usage, "domain_usage", down)
+
+        assert (await admin_client.get(f"{_URL}/user-usage")).status_code == 503
+        assert (await admin_client.get(f"{_URL}/domain-usage")).status_code == 503
+
+    async def test_domain_usage_forwards_period(self, admin_client, monkeypatch):
+        captured = {}
+
+        async def fake_domain_usage(**kwargs):
+            captured.update(kwargs)
+            return {"period": "7d", "items": []}
+
+        monkeypatch.setattr(admin_usage, "domain_usage", fake_domain_usage)
+
+        assert (await admin_client.get(f"{_URL}/domain-usage?period=7d")).json() == {"period": "7d", "items": []}
+        assert captured == {"period": "7d"}
+        assert (await admin_client.get(f"{_URL}/domain-usage?period=1y")).status_code == 422

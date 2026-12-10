@@ -732,6 +732,45 @@ async def _credited_split_since_batch(
     }
 
 
+def credit_policy() -> dict:
+    """Public credit/USD rate and the credited-cost formula shown with every quota view."""
+    credit_per_usd = Decimal(str(get_settings().chat_credit_per_usd))
+    return {
+        "credit_per_usd": format(credit_per_usd, "f"),
+        "usd_per_credit": format((Decimal("1") / credit_per_usd).quantize(_USD_QUANTUM), "f"),
+        "formula": (
+            "credited_cost = "
+            "(uncached_input_tokens × input_price_per_token + "
+            "cache_read_input_tokens × cache_read_price_per_token + "
+            "cache_creation_5m_input_tokens × cache_write_price_per_token + "
+            "cache_creation_1h_input_tokens × cache_write_1h_price_per_token + "
+            "completion_tokens × output_price_per_token + tool_costs) "
+            "× provider_margin_multiplier × credit_per_usd"
+        ),
+    }
+
+
+async def quota_summaries(session, user_ids: set[str], *, default_monthly: Decimal) -> dict[str, dict]:
+    """Effective quota and this month's/week's usage per user; users without a wallet row get the defaults."""
+    if not user_ids:
+        return {}
+    wallets = {
+        wallet.user_id: wallet
+        for wallet in (await session.execute(select(UserWallet).where(UserWallet.user_id.in_(user_ids)))).scalars()
+    }
+    month_used = await _credited_split_since_batch(session, user_ids, since=month_start())
+    week_used = await _credited_split_since_batch(session, user_ids, since=week_start())
+    return {
+        user_id: _quota_public(
+            wallets.get(user_id) or UserWallet(user_id=user_id, is_active=True),
+            default_monthly=default_monthly,
+            month_used=month_used.get(user_id, UsageSplit()),
+            week_used=week_used.get(user_id, UsageSplit()),
+        )
+        for user_id in user_ids
+    }
+
+
 async def list_user_quotas(user_id: str | None = None) -> dict:
     factory = _require_db()
     try:
@@ -752,26 +791,10 @@ async def list_user_quotas(user_id: str | None = None) -> dict:
                 user_ids,
                 since=week_start(),
             )
-            credit_per_usd = Decimal(str(get_settings().chat_credit_per_usd))
             return {
                 "default_monthly_credit_limit": _public_limit(default_monthly),
                 "default_weekly_credit_limit": None,
-                "credit_policy": {
-                    "credit_per_usd": format(credit_per_usd, "f"),
-                    "usd_per_credit": format(
-                        (Decimal("1") / credit_per_usd).quantize(_USD_QUANTUM),
-                        "f",
-                    ),
-                    "formula": (
-                        "credited_cost = "
-                        "(uncached_input_tokens × input_price_per_token + "
-                        "cache_read_input_tokens × cache_read_price_per_token + "
-                        "cache_creation_5m_input_tokens × cache_write_price_per_token + "
-                        "cache_creation_1h_input_tokens × cache_write_1h_price_per_token + "
-                        "completion_tokens × output_price_per_token + tool_costs) "
-                        "× provider_margin_multiplier × credit_per_usd"
-                    ),
-                },
+                "credit_policy": credit_policy(),
                 "items": [
                     _quota_public(
                         wallet,

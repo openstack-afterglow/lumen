@@ -9,9 +9,10 @@ import asyncio
 import logging
 from typing import TYPE_CHECKING, Literal
 
-from fastapi import APIRouter, Depends, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from lumen.auth import get_os_conn, require_admin
+from lumen.services import admin_usage, credit
 from lumen.services import stats as stats_service
 
 if TYPE_CHECKING:
@@ -146,3 +147,38 @@ async def get_user_stats_detail(
         before_id=before_id,
         limit=limit,
     )
+
+
+def _usage_unavailable(exc: credit.ChatStorageUnavailable) -> HTTPException:
+    return HTTPException(status_code=503, detail="chat DB 를 사용할 수 없습니다")
+
+
+@router.get("/admin/stats/user-usage")
+async def get_user_usage(
+    period: Literal["month", "7d", "30d", "90d"] = Query(default="month"),
+    domain_id: str | None = Query(default=None, min_length=1, max_length=64),
+    sort: Literal["cost", "tokens", "requests"] = Query(default="cost"),
+    limit: int = Query(default=25, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    conn: openstack.connection.Connection = Depends(get_os_conn),
+):
+    """Top users and service keys with tokens, cost and the quota that governs them; no filter required."""
+    try:
+        result = await admin_usage.user_usage(period=period, domain_id=domain_id, sort=sort, limit=limit, offset=offset)
+    except credit.ChatStorageUnavailable as exc:
+        raise _usage_unavailable(exc) from exc
+    people = {item["user_id"] for item in result["items"] if item["kind"] == "user"}
+    user_names, _ = await _identity_names(conn, user_ids=people, project_ids=set())
+    for item in result["items"]:
+        key = item["service_key"]
+        item["user_name"] = (key["name"] or None) if key is not None else user_names.get(item["user_id"])
+    return result
+
+
+@router.get("/admin/stats/domain-usage")
+async def get_domain_usage(period: Literal["month", "7d", "30d", "90d"] = Query(default="month")):
+    """Every domain's usage and prepaid pool for the period; its users come from ``user-usage?domain_id=``."""
+    try:
+        return await admin_usage.domain_usage(period=period)
+    except credit.ChatStorageUnavailable as exc:
+        raise _usage_unavailable(exc) from exc

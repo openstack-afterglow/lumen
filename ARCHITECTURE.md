@@ -307,7 +307,7 @@ flowchart LR
 | `lumen/services/message_graph.py`, `lumen/services/conversation_store.py`, `lumen/scripts/migrate.py` | owner-scoped graph/membership, immutable ancestry, per-mapping active-path append/replace/page/branch, additive legacy backfill and integrity guard | native admission/execution/API → MariaDB lock and transaction; origin ID is not reachability |
 | `lumen/api/api_keys.py`, `lumen/services/api_key_store.py` | Human issuance, project-independent personal keys, live domain-manager service keys, system-admin inventory, expiring Claude Gateway credentials | Keystone directory + oslo.policy → hashed key MariaDB row; key caps and payer are independent |
 | `lumen/api/quotas.py`, `lumen/services/credit.py`, `lumen/services/quota_policy.py`, `lumen/services/quota_periods.py` | runtime 기본 월 quota, 사용자 `NULL` 상속/양수 override/`0` 무제한, reset, 월·주간 ledger admission, `call_credit_bound`와 media/realtime/Batch text 공통 `reserve_call_credit_in_transaction` hold | admin route → MariaDB policy/wallet/usage ledger |
-| `lumen/api/stats.py`, `lumen/services/stats.py` | 관리자 aggregate와 사용자별 기간·model·web/API·timestamp/token/cost ledger drill-down | admin route → immutable MariaDB usage ledger |
+| `lumen/api/stats.py`, `lumen/services/stats.py`, `lumen/services/admin_usage.py` | 관리자 aggregate와 사용자별 기간·model·web/API·timestamp/token/cost ledger drill-down, 필터 없는 사용자·서비스 키 상위 목록(`GET /v1/admin/stats/user-usage`: 이번 달/7·30·90일, 토큰·요청·대화·크레딧, 월·주 한도와 사용량)과 도메인별 사용량·선불 풀(`GET /v1/admin/stats/domain-usage`). 서비스 키는 장부의 행위자 `lumen:key:<id>`로 사용자 행처럼 나오고 개인 한도가 없다. 저장소 장애는 빈 목록이 아니라 503 | admin route → immutable MariaDB usage ledger, `user_wallets`, `domain_credit_pools` |
 | `lumen/services/providers/` | provider/model CRUD, 공개 ID projection, CLI catalog projection과 exact `lumen/<provider>/<model>` route 해석, route/credential policy, 모든 provider의 grouped local usage 및 공식 portal을 포함한 bulk billing projection, OpenRouter/DeepSeek inference-key snapshot, direct OpenAI/Anthropic administrator-key organization reports | repository/billing → ORM grouped ledger query 및 capability별 고정 provider HTTPS endpoint; compat/worker snapshot 소비; catalog는 credential을 복호화하지 않는다 |
 | `lumen/scripts/seed_providers.py`, `lumen/scripts/seed_local.py` | migration 이후 API/worker 기동 전 provider env binding과 운영자가 명시한 단위 가격의 모델만 idempotent 생성; local Console text 모델과 scoped key/manifest | operator env → repository → MariaDB variable-name reference; API/worker request-time env resolve; 기존 admin key 우선 |
 | `lumen/services/model_discovery.py`, `lumen/api/models.py` | Anthropic/Gemini native 및 OpenAI-compatible read-only candidate discovery; typed provenance·safe error·bounded HTTP | admin route → 저장 credential → provider; 모델 저장·가격·기능 추정 없음 |
@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "2aecde7116898f2d254c1b8124ecc99d1876764926a57ff84cb1b67a9f766d5e",
-  "reviewed_at": "2026-12-09T18:38:41Z",
-  "summary": "0.6.23 rollout receipt: publication, operator cutover, migrations 042/043, verification limits"
+  "source_sha256": "851a123b4c66876c5432e7e1d55258751ac50432b30f27978df2facc5a951c00",
+  "reviewed_at": "2026-12-10T13:45:00Z",
+  "summary": "Administrator user/domain usage statistics: admin_usage service, stats routes, ARCHITECTURE row, api-reference, regenerated OpenAPI reference, tests; no schema change"
 }
 ```
 <!-- architecture-review:end -->

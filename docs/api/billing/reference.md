@@ -13,7 +13,9 @@
 | DELETE | `/v1/admin/quotas/{user_id}` | Reset User Quota | Keystone (X-Auth-Token), Keystone (Bearer) | — | — | 200 | `reset_user_quota_v1_admin_quotas__user_id__delete` |
 | PUT | `/v1/admin/quotas/{user_id}` | Set User Quota | Keystone (X-Auth-Token), Keystone (Bearer) | — | [UserQuotaBody](schemas.md#userquotabody) | 200 | `set_user_quota_v1_admin_quotas__user_id__put` |
 | GET | `/v1/admin/stats` | Get Stats | Keystone (X-Auth-Token), Keystone (Bearer) | — | — | 200 | `get_stats_v1_admin_stats_get` |
+| GET | `/v1/admin/stats/domain-usage` | Get Domain Usage | Keystone (X-Auth-Token), Keystone (Bearer) | — | — | 200 | `get_domain_usage_v1_admin_stats_domain_usage_get` |
 | GET | `/v1/admin/stats/timeseries` | Get Stats Timeseries | Keystone (X-Auth-Token), Keystone (Bearer) | — | — | 200 | `get_stats_timeseries_v1_admin_stats_timeseries_get` |
+| GET | `/v1/admin/stats/user-usage` | Get User Usage | Keystone (X-Auth-Token), Keystone (Bearer) | — | — | 200 | `get_user_usage_v1_admin_stats_user_usage_get` |
 | GET | `/v1/admin/stats/users` | Get Stats Users | Keystone (X-Auth-Token), Keystone (Bearer) | — | — | 200 | `get_stats_users_v1_admin_stats_users_get` |
 | GET | `/v1/admin/stats/users/{user_id}` | Get User Stats Detail | Keystone (X-Auth-Token), Keystone (Bearer) | — | — | 200 | `get_user_stats_detail_v1_admin_stats_users__user_id__get` |
 | GET | `/v1/domain-pool` | Get Domain Pool | Keystone (X-Auth-Token), Keystone (Bearer), API key (Bearer), API key (x-api-key) | — | — | 200 | `get_domain_pool_v1_domain_pool_get` |

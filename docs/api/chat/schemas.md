@@ -63,6 +63,8 @@ Explicit root ceilings; delegation/code execution is unavailable without them.
 | `catalog_entry` | map of any \| null | no | — | Catalog Entry |
 | `provider_sort_order` | integer | no | `0` | Provider Sort Order |
 | `sort_order` | integer | no | `0` | Sort Order |
+| `tiers` | array of map of any | no | — | Tiers |
+| `role_defaults` | array of string | no | — | Role Defaults |
 | `model_kind` | enum: `text`, `image`, `tts`, `stt`, `realtime`, `embedding`, `decision` | no | `"text"` | Model Kind |
 | `display_name` | string | yes | — | Display Name |
 | `provider` | string \| null | no | — | Provider |
@@ -88,6 +90,7 @@ Explicit root ceilings; delegation/code execution is unavailable without them.
 | `image_output` | [ImageOutputOptions](#imageoutputoptions) \| null | no | — |  |
 | `audio_output` | [AudioOutputOptions](#audiooutputoptions) \| null | no | — |  |
 | `video_output` | [VideoOutputOptions](#videooutputoptions) \| null | no | — |  |
+| `model_tier` | enum: `exp`, `slow`, `default`, `smol` \| null | no | — | Model Tier |
 
 ### ChatRunDescriptor
 
@@ -103,7 +106,7 @@ Explicit root ceilings; delegation/code execution is unavailable without them.
 
 ### ChatRunEvent
 
-Type: [RunStartedEvent](#runstartedevent) \| [RunStageChangedEvent](#runstagechangedevent) \| [RunWarningEvent](#runwarningevent) \| [ContextUpdatedEvent](#contextupdatedevent) \| [MessageCreatedEvent](#messagecreatedevent) \| [PartDeltaEvent](#partdeltaevent) \| [PartCompletedEvent](#partcompletedevent) \| [ToolCallStartedEvent](#toolcallstartedevent) \| [ToolCallProgressEvent](#toolcallprogressevent) \| [ToolCallCompletedEvent](#toolcallcompletedevent) \| [ToolApprovalRequiredEvent](#toolapprovalrequiredevent) \| [ToolApprovalResolvedEvent](#toolapprovalresolvedevent) \| [RunInteractionResolvedEvent](#runinteractionresolvedevent) \| [UsageUpdatedEvent](#usageupdatedevent) \| [RunCompletedEvent](#runcompletedevent) \| [RunFailedEvent](#runfailedevent) \| [RunCanceledEvent](#runcanceledevent) \| [ChildCreatedEvent](#childcreatedevent) \| [ChildCompletedEvent](#childcompletedevent)
+Type: [RunStartedEvent](#runstartedevent) \| [RunStageChangedEvent](#runstagechangedevent) \| [ModelFallbackEvent](#modelfallbackevent) \| [RunWarningEvent](#runwarningevent) \| [ContextUpdatedEvent](#contextupdatedevent) \| [MessageCreatedEvent](#messagecreatedevent) \| [PartDeltaEvent](#partdeltaevent) \| [PartCompletedEvent](#partcompletedevent) \| [ToolCallStartedEvent](#toolcallstartedevent) \| [ToolCallProgressEvent](#toolcallprogressevent) \| [ToolCallCompletedEvent](#toolcallcompletedevent) \| [ToolApprovalRequiredEvent](#toolapprovalrequiredevent) \| [ToolApprovalResolvedEvent](#toolapprovalresolvedevent) \| [RunInteractionResolvedEvent](#runinteractionresolvedevent) \| [UsageUpdatedEvent](#usageupdatedevent) \| [RunCompletedEvent](#runcompletedevent) \| [RunFailedEvent](#runfailedevent) \| [RunCanceledEvent](#runcanceledevent) \| [ChildCreatedEvent](#childcreatedevent) \| [ChildCompletedEvent](#childcompletedevent)
 
 ### ChatRunResponse
 
@@ -513,6 +516,26 @@ Bounded bidirectional page from the selected conversation path.
 | `created_timezone` | string \| null | no | — | Created Timezone |
 | `position` | integer \| null | no | — | Position |
 | `branch` | map of integer \| null \| null | no | — | Branch |
+
+### ModelFallbackEvent
+
+| Field | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `event_id` | string | yes | — | Event Id (max 256 chars) |
+| `run_id` | string | yes | — | Run Id (max 36 chars) |
+| `seq` | integer | yes | — | Seq (numeric lower bound) |
+| `created_at` | string (date-time) | yes | — | Created At |
+| `type` | const `model_fallback` | yes | — | Type |
+| `payload` | [ModelFallbackPayload](#modelfallbackpayload) | yes | — |  |
+
+### ModelFallbackPayload
+
+| Field | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `kind` | const `model_fallback` | yes | — | Kind |
+| `from_model_row_id` | integer | yes | — | From Model Row Id (numeric lower bound) |
+| `to_model_row_id` | integer | yes | — | To Model Row Id (numeric lower bound) |
+| `reason_code` | enum: `provider_unavailable`, `rate_limited`, `timeout`, `model_unavailable` | yes | — | Reason Code |
 
 ### NativeDecisionRequest
 
