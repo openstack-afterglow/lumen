@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.6.25 — 2026-12-10 (release candidate; publication and deployment receipt in docs/testing.md)
+
+- **릴리스 / Release:** Afterglow 1.37.1과 함께 발행·배포한다. / Ships with Afterglow 1.37.1.
+- **DB 영향 / Database impact:** 없음 / None.
 
 - **한국어 — 사용자 통계의 사용자 식별:** `GET /v1/admin/stats/user-usage` 항목에 `user_email`, 소속 도메인(`user_domain_id`·`user_domain_name`), `user_enabled`, `identity_status`를 추가했다. 호출자 토큰은 `identity:list_users`가 403이라 이름이 비던 문제를 Lumen의 서비스 Keystone 신원으로 사용자별 조회해 해결한다(404는 `not_found`, 그 밖의 실패는 `unavailable`). DB 변경 없음.
 - **English — Identifying users in user statistics:** `GET /v1/admin/stats/user-usage` items now carry `user_email`, the user's Keystone domain (`user_domain_id`, `user_domain_name`), `user_enabled` and `identity_status`. The caller's token gets 403 on `identity:list_users`, which left names empty; Lumen now reads each user with its own service Keystone identity (404 is `not_found`, any other failure `unavailable`). No database change.
