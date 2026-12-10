@@ -6,7 +6,7 @@ Lumen은 owned provider transport(`provider_client` + private Bifrost converter)
 
 - Repository: https://github.com/openstack-afterglow/lumen
 - 분석 기준: `dev` branch, 현재 working tree source와 설정
-- 버전: package/runtime/lock/Kolla image default는 `0.6.24`(관리자 사용자·도메인 사용량 통계 `GET /v1/admin/stats/user-usage`·`domain-usage`, DB 변경 없음)이다. 불변 tag `0.6.24`(`21b5a6d2`)를 2026-12-10 DMS Lab 컨트롤러 3대에 배포했고 운영 수신증은 `docs/testing.md`에 기록한다. 직전 `0.6.23`(`176242be`)은 모델 등급 `exp`/`slow`/`default`/`smol`과 omp식 fallback 체인·역할별 기본 모델, 네이티브 모델 목록 2026-12-09.1, 휴면 Drover 통합(additive migration 042·043)을 2026-12-09 DMS Lab 컨트롤러 3대에 배포했다. 0.6.24는 migration이 없어 컨트롤러별 rolling reconfigure로 배포했고 Afterglow 1.37.0의 사용자·도메인 통계 화면이 이 API를 쓴다. 선택 도구 sandbox runtime과 Drover 활성화는 끈 상태다.
+- 버전: package/runtime/lock/Kolla image default는 `0.6.25`(관리자 사용자 통계 `user-usage`에 서비스 Keystone 신원으로 조회한 이름·이메일·소속 도메인·`identity_status` 추가, DB 변경 없음; 릴리스 준비, 발행·배포 수신증은 `docs/testing.md`에 기록)이다. 직전 `0.6.24`(`21b5a6d2`)는 `user-usage`·`domain-usage`를 2026-12-10 DMS Lab 컨트롤러 3대에 migration 없이 배포했고, 그 앞의 `0.6.23`은 모델 등급 migration 042·043을 배포했다. 선택 도구 sandbox runtime과 Drover 활성화는 끈 상태다.
 - 주요 실행 단위: FastAPI API(`lumen/main.py`), durable worker(`lumen/worker.py`), migration CLI(`lumen/scripts/migrate.py`), migration 이후 provider bootstrap CLI(`lumen/scripts/seed_providers.py`), 독립 `lumen-sdk`, 선택적 local Console(`lumen_console/`)
 
 짧게 말하면 대부분의 HTTP route는 인증·scope·입력 검증과 journal 조회만 담당하고, `chat_admission`이 실행에 필요한 권한·context·provider/model·extension snapshot을 고정한다. `durable_runs`가 MariaDB transaction으로 intent/run/event를 기록하고, worker가 lease를 획득해 provider·tool을 실행한다. Redis는 일반 run wakeup 최적화지만 realtime 한 번 쓰는 connect ticket에는 필수다. Realtime 예외는 API WebSocket process가 직접 lease를 소유하며 양방향 provider audio를 relay/정산한다.
@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "d00fcc8406898a505d8cab9e565f2b8eebc473b6f204829685047c14f2ddbee8",
-  "reviewed_at": "2026-12-10T15:19:50Z",
-  "summary": "0.6.24 rollout receipt: publication, rolling controller rollout, verification limits"
+  "source_sha256": "8996115a305aa257810d71e4786e45f96504b7f8a80f73847e1f6a43a6936f34",
+  "reviewed_at": "2026-12-10T15:33:12Z",
+  "summary": "0.6.25 release bump: version, lock, Kolla image default, CHANGELOG, ARCHITECTURE; no schema change"
 }
 ```
 <!-- architecture-review:end -->

@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
+from lumen import auth
 from lumen.auth import get_os_conn, require_admin
 from lumen.services import admin_usage, credit
 from lumen.services import stats as stats_service
@@ -54,6 +55,67 @@ async def _identity_names(
 
     if not user_ids and not project_ids:
         return {}, {}
+    return await asyncio.to_thread(lookup)
+
+
+_IDENTITY_WORKERS = 8
+
+
+async def _user_identities(user_ids: set[str]) -> dict[str, dict]:
+    """Resolve people with Lumen's own Keystone service identity.
+
+    The caller's token may not list users (``identity:list_users`` is 403 for a project-scoped
+    administrator), so each id is read by itself. A Keystone 404 is a user that no longer exists;
+    any other failure is only "unavailable" and must never be shown as a deleted user.
+    """
+    if not user_ids:
+        return {}
+
+    def lookup() -> dict[str, dict]:
+        from concurrent.futures import ThreadPoolExecutor
+
+        from keystoneauth1.exceptions import http as ks_http
+
+        try:
+            ks = auth._get_admin_ks_client()
+        except Exception:
+            logger.warning("chat statistics identity client unavailable", exc_info=True)
+            return {user_id: {"identity_status": "unavailable"} for user_id in user_ids}
+        domains: dict[str, str | None] = {}
+
+        def domain_name(domain_id: str | None) -> str | None:
+            if not domain_id:
+                return None
+            if domain_id not in domains:
+                try:
+                    domains[domain_id] = getattr(ks.domains.get(domain_id), "name", None)
+                except Exception:
+                    domains[domain_id] = None
+            return domains[domain_id]
+
+        def one(user_id: str) -> tuple[str, dict]:
+            try:
+                user = ks.users.get(user_id)
+            except ks_http.NotFound:
+                return user_id, {"identity_status": "not_found"}
+            except Exception:
+                logger.warning("chat statistics user lookup failed", exc_info=True)
+                return user_id, {"identity_status": "unavailable"}
+            return user_id, {
+                "identity_status": "resolved",
+                "user_name": getattr(user, "name", None) or None,
+                "user_email": getattr(user, "email", None) or None,
+                "user_domain_id": getattr(user, "domain_id", None),
+                "user_enabled": getattr(user, "enabled", None),
+            }
+
+        with ThreadPoolExecutor(max_workers=_IDENTITY_WORKERS) as pool:
+            found = dict(pool.map(one, sorted(user_ids)))
+        for identity in found.values():
+            if identity["identity_status"] == "resolved":
+                identity["user_domain_name"] = domain_name(identity["user_domain_id"])
+        return found
+
     return await asyncio.to_thread(lookup)
 
 
@@ -160,7 +222,6 @@ async def get_user_usage(
     sort: Literal["cost", "tokens", "requests"] = Query(default="cost"),
     limit: int = Query(default=25, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    conn: openstack.connection.Connection = Depends(get_os_conn),
 ):
     """Top users and service keys with tokens, cost and the quota that governs them; no filter required."""
     try:
@@ -168,10 +229,14 @@ async def get_user_usage(
     except credit.ChatStorageUnavailable as exc:
         raise _usage_unavailable(exc) from exc
     people = {item["user_id"] for item in result["items"] if item["kind"] == "user"}
-    user_names, _ = await _identity_names(conn, user_ids=people, project_ids=set())
+    identities = await _user_identities(people)
     for item in result["items"]:
         key = item["service_key"]
-        item["user_name"] = (key["name"] or None) if key is not None else user_names.get(item["user_id"])
+        if key is not None:
+            item["user_name"] = key["name"] or None
+            continue
+        identity = identities.get(item["user_id"], {"identity_status": "unavailable"})
+        item.update({"user_name": None, "user_email": None, "user_domain_id": None, "user_domain_name": None, **identity})
     return result
 
 

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from lumen import auth
 from lumen.services import admin_usage, credit
 from lumen.services import stats as stats_service
 
@@ -256,9 +257,9 @@ class TestAdminUsageViews:
         assert (await non_admin_client.get(f"{_URL}/user-usage")).status_code == 403
         assert (await non_admin_client.get(f"{_URL}/domain-usage")).status_code == 403
 
-    async def test_user_usage_needs_no_filter_and_names_people_and_service_keys(
-        self, admin_client, mock_conn, monkeypatch
-    ):
+    async def test_user_usage_needs_no_filter_and_identifies_people_and_service_keys(self, admin_client, monkeypatch):
+        from keystoneauth1.exceptions import http as ks_http
+
         captured = {}
 
         async def fake_user_usage(**kwargs):
@@ -266,20 +267,59 @@ class TestAdminUsageViews:
             return {
                 "items": [
                     {"user_id": "u1", "kind": "user", "service_key": None},
+                    {"user_id": "gone", "kind": "user", "service_key": None},
+                    {"user_id": "flaky", "kind": "user", "service_key": None},
                     {"user_id": "lumen:key:7", "kind": "service_key",
                      "service_key": {"api_key_id": 7, "name": "nightly batch"}},
                     {"user_id": "lumen:key:8", "kind": "service_key", "service_key": {"api_key_id": 8, "name": None}},
                 ],
             }
 
+        def get_user(user_id):
+            if user_id == "u1":
+                return SimpleNamespace(id="u1", name="홍길동", email="hong@example.test", domain_id="d1", enabled=True)
+            if user_id == "gone":
+                raise ks_http.NotFound()
+            raise RuntimeError("keystone timeout")
+
+        ks = SimpleNamespace(
+            users=SimpleNamespace(get=get_user),
+            domains=SimpleNamespace(get=lambda domain_id: SimpleNamespace(id=domain_id, name="Research lab")),
+        )
         monkeypatch.setattr(admin_usage, "user_usage", fake_user_usage)
-        mock_conn.identity.users.return_value = [SimpleNamespace(id="u1", name="홍길동")]
+        monkeypatch.setattr(auth, "_get_admin_ks_client", lambda: ks)
 
         response = await admin_client.get(f"{_URL}/user-usage")
 
         assert response.status_code == 200
         assert captured == {"period": "month", "domain_id": None, "sort": "cost", "limit": 25, "offset": 0}
-        assert [item["user_name"] for item in response.json()["items"]] == ["홍길동", "nightly batch", None]
+        items = {item["user_id"]: item for item in response.json()["items"]}
+        assert {key: items["u1"][key] for key in (
+            "identity_status", "user_name", "user_email", "user_domain_id", "user_domain_name", "user_enabled"
+        )} == {
+            "identity_status": "resolved", "user_name": "홍길동", "user_email": "hong@example.test",
+            "user_domain_id": "d1", "user_domain_name": "Research lab", "user_enabled": True,
+        }
+        # A Keystone 404 is a deleted user; any other failure must not be reported as deleted.
+        assert items["gone"]["identity_status"] == "not_found" and items["gone"]["user_name"] is None
+        assert items["flaky"]["identity_status"] == "unavailable" and items["flaky"]["user_email"] is None
+        assert items["lumen:key:7"]["user_name"] == "nightly batch"
+        assert items["lumen:key:8"]["user_name"] is None
+
+    async def test_identity_client_failure_leaves_rows_unresolved_not_failed(self, admin_client, monkeypatch):
+        async def fake_user_usage(**_kwargs):
+            return {"items": [{"user_id": "u1", "kind": "user", "service_key": None}]}
+
+        def broken():
+            raise RuntimeError("keystone down")
+
+        monkeypatch.setattr(admin_usage, "user_usage", fake_user_usage)
+        monkeypatch.setattr(auth, "_get_admin_ks_client", broken)
+
+        response = await admin_client.get(f"{_URL}/user-usage")
+
+        assert response.status_code == 200
+        assert response.json()["items"][0]["identity_status"] == "unavailable"
 
     async def test_user_usage_forwards_filters_and_rejects_unknown_choices(self, admin_client, monkeypatch):
         captured = {}
