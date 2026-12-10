@@ -6,7 +6,7 @@ Lumen은 owned provider transport(`provider_client` + private Bifrost converter)
 
 - Repository: https://github.com/openstack-afterglow/lumen
 - 분석 기준: `dev` branch, 현재 working tree source와 설정
-- 버전: package/runtime/lock/Kolla image default는 `0.6.25`(관리자 사용자 통계 `user-usage`에 서비스 Keystone 신원으로 조회한 이름·이메일·소속 도메인·`identity_status` 추가, DB 변경 없음)이다. 불변 tag `0.6.25`(`1843c787`)를 2026-12-10 DMS Lab 컨트롤러 3대에 rolling reconfigure로 배포했고 운영 수신증은 `docs/testing.md`에 기록한다. 직전 `0.6.24`(`21b5a6d2`)는 `user-usage`·`domain-usage`를 2026-12-10 DMS Lab 컨트롤러 3대에 migration 없이 배포했고, 그 앞의 `0.6.23`은 모델 등급 migration 042·043을 배포했다. 선택 도구 sandbox runtime과 Drover 활성화는 끈 상태다.
+- 버전: package/runtime/lock/Kolla image default는 `0.6.26`(관리자 통계의 사용자·프로젝트 이름을 서비스 Keystone 신원으로 조회, 관리자 Keystone 클라이언트 프로세스 공유로 요청마다 비밀번호 인증하던 지연 제거, `user-usage`의 개인 키·웹/API 구분과 `domain-usage`의 `unattributed`, DB 변경 없음; 릴리스 준비, 발행·배포 수신증은 `docs/testing.md`에 기록)이다. 직전 `0.6.25`(`1843c787`)는 `user-usage`에 사용자 이메일·도메인·`identity_status`를 추가해 2026-12-10 DMS Lab에 배포했고, `0.6.24`는 `user-usage`·`domain-usage`, `0.6.23`은 모델 등급 migration 042·043을 배포했다. 선택 도구 sandbox runtime과 Drover 활성화는 끈 상태다.
 - 주요 실행 단위: FastAPI API(`lumen/main.py`), durable worker(`lumen/worker.py`), migration CLI(`lumen/scripts/migrate.py`), migration 이후 provider bootstrap CLI(`lumen/scripts/seed_providers.py`), 독립 `lumen-sdk`, 선택적 local Console(`lumen_console/`)
 
 짧게 말하면 대부분의 HTTP route는 인증·scope·입력 검증과 journal 조회만 담당하고, `chat_admission`이 실행에 필요한 권한·context·provider/model·extension snapshot을 고정한다. `durable_runs`가 MariaDB transaction으로 intent/run/event를 기록하고, worker가 lease를 획득해 provider·tool을 실행한다. Redis는 일반 run wakeup 최적화지만 realtime 한 번 쓰는 connect ticket에는 필수다. Realtime 예외는 API WebSocket process가 직접 lease를 소유하며 양방향 provider audio를 relay/정산한다.
@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "8b19adabba6e22917ab92633d10ed38949d01a9e8af1ada593b610059f19e4ac",
-  "reviewed_at": "2026-12-10T16:41:42Z",
-  "summary": "Admin stats identity via service Keystone identity, shared admin Keystone client, user-usage key/source split, domain-usage unattributed split; no schema change"
+  "source_sha256": "6c4b402f550e2bc7bce4e4ab4f694f441795ad2b0aa4844d637c75e71b93e4c4",
+  "reviewed_at": "2026-12-10T16:48:57Z",
+  "summary": "0.6.26 release bump: version, lock, Kolla image default, CHANGELOG, ARCHITECTURE; no schema change"
 }
 ```
 <!-- architecture-review:end -->

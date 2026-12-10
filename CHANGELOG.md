@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.6.26 — 2026-12-10 (release candidate; publication and deployment receipt in docs/testing.md)
+
+- **릴리스 / Release:** Afterglow 1.37.2와 함께 발행·배포한다. / Ships with Afterglow 1.37.2.
+- **DB 영향 / Database impact:** 없음 / None.
 
 - **한국어 — 관리자 통계 이름·응답 속도·개인 키 구분:** 관리자 통계의 사용자·프로젝트 이름을 호출자 토큰이 아니라 Lumen의 서비스 Keystone 신원으로 하나씩 조회한다(`identity:list_users`·`list_projects`가 403이라 `GET /v1/admin/stats`, `/admin/stats/users`가 ID만 반환하던 문제). `GET /v1/admin/stats?user_limit=0`은 사용자 집계를 건너뛴다. 관리자 Keystone 클라이언트를 프로세스 전체에서 재사용한다: 요청마다 새 비밀번호 인증(약 0.6초, Keystone CPU 부하)을 하던 것이 채팅 API 전반의 수초~수십 초 지연의 원인이었다. `user-usage` 항목에 `web_request_count`·`api_request_count`·`api_keys`(개인/서비스 키 이름)를, `domain-usage`에 `unattributed`(`personal_key`|`legacy`)를 추가했다: 도메인이 없는 사용량은 대부분 개인 API 키 사용량이다. DB 변경 없음.
 - **English — Administrator statistics names, latency and personal keys:** User and project names in the administrator statistics are read one by one with Lumen's own service Keystone identity instead of the caller's token (`identity:list_users` and `list_projects` are 403, so `GET /v1/admin/stats` and `/admin/stats/users` returned bare ids). `GET /v1/admin/stats?user_limit=0` skips the per-user aggregate. The admin Keystone client is now shared by the process: building one per call meant a fresh password authentication (about 0.6 s of Keystone CPU) for every request, the cause of multi-second to 30-second chat API latency. `user-usage` items gain `web_request_count`, `api_request_count` and `api_keys` (personal and service key names) and `domain-usage` gains `unattributed` (`personal_key` or `legacy`): usage with no domain is mostly personal API key usage. No database change.
