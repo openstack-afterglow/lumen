@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.29 — 2026-12-11 (release candidate)
+
+- **API 키 가시성 / API key visibility:** 개인 키는 소유자만 볼 수 있다. 도메인 관리자는 새 읽기 전용 `GET /v1/service-keys/member-keys`로 홈 도메인이 같은 사용자의 개인 키 메타데이터(소유자 이름·접두사·한도·사용량·상태)만 볼 수 있고, 시크릿은 어디에도 반환하지 않는다. Keystone 디렉터리를 완전히 읽지 못하면 부분 목록 대신 503을 반환한다. `GET /v1/service-keys` 항목에 `created_by_user_name`(확인 불가 시 null)이 추가됐다. / Personal keys stay visible to their owner only; domain managers get a read-only inventory of the domain members' personal keys (metadata only, fail-closed when the directory is incomplete), and service keys now carry `created_by_user_name`.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.28 — 2026-12-11 (published 10:17 UTC; deployed to DMS Lab 10:27–10:34 UTC; receipt in docs/testing.md)
 
 - **수정 / Fix:** `python -m lumen.controller`가 `__main__` 진입점 없이 즉시 종료(코드 0, 출력 없음)해 컨트롤러 컨테이너가 동작하지 않던 문제를 고쳤다. 컨테이너 CMD와 Kolla role이 이 형태를 쓴다. / `python -m lumen.controller` imported the module and exited 0 without starting the controller, so the controller container never ran; it now starts the controller.

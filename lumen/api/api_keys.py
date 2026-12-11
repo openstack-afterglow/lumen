@@ -276,6 +276,15 @@ async def list_service_keys(principal: Principal = Depends(_require_service_key_
         raise _http(exc) from exc
 
 
+@router.get("/service-keys/member-keys")
+async def list_member_keys(principal: Principal = Depends(_require_service_key_manager)):
+    """Domain managers only: personal keys of the domain's own users (never their secrets)."""
+    try:
+        return await aks.list_member_keys(principal["domain_id"])
+    except _EXC as exc:
+        raise _http(exc) from exc
+
+
 @router.get("/service-keys/issuance-policy")
 async def get_service_key_issuance_policy(principal: Principal = Depends(_require_service_key_manager)):
     """Exactly what POST /service-keys accepts; the manager's own project roles never narrow it."""

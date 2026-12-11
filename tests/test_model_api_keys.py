@@ -233,7 +233,9 @@ async def test_only_current_domain_managers_manage_service_keys(key_db, director
         assert item["owner_user_id"] is None and item["owner_project_id"] is None
         assert item["key_kind"] == "service" and item["key"].startswith("sk-afgl-")
         key_path = f"{base}/{item['id']}"
-        assert (await client.get(base, headers=owner)).json()[0].keys() == (item.keys() - {"key"})
+        listed = (await client.get(base, headers=owner)).json()[0]
+        assert listed.keys() - {"created_by_user_name"} == item.keys() - {"key"}
+        assert listed["created_by_user_name"] is None
         updated = await client.patch(f"{key_path}/limits", headers=owner, json={"monthly_credit_limit": "17"})
         assert updated.status_code == 200 and updated.json()["effective_monthly_credit_limit"] == "17"
         foreign = session("foreign", "project-b")
@@ -617,3 +619,72 @@ def test_openapi_documents_only_model_key_routes():
     assert not paths["/v1/chat/images/generations"]["post"]["x-model-api-key-allowed"]
     assert not paths["/v1/chat/realtime/sessions"]["post"]["x-model-api-key-allowed"]
     assert not paths["/v1/runs/{run_id}"]["get"]["x-model-api-key-allowed"]
+
+
+async def test_member_keys_are_manager_only_and_limited_to_domain_members(key_db, directory, monkeypatch):
+    """A manager sees personal keys of the domain's own users only through /service-keys/member-keys."""
+    grants = {("manager", "domain-a")}
+    project_domain = {"project-a": "domain-a", "project-b": "domain-b"}
+
+    def token_info(token, project_id="", target_project_id=""):
+        connection = project_id or "project-a"
+        return {
+            "user_id": token, "project_id": target_project_id or connection, "connection_project_id": connection,
+            "roles": ["member"], "is_system_admin": False, "credential_restricted": False,
+            "source_project_id": connection, "issued_role_ids": (),
+        }
+
+    async def domain_authority(user, project, *, unrestricted_human, compute_manage, allow_system_admin):
+        domain = project_domain[project]
+        return {"domain_id": domain, "is_member": True, "can_manage": (user, domain) in grants}
+
+    monkeypatch.setattr(auth, "validate_token", token_info)
+    monkeypatch.setattr(auth, "resolve_project_authority", AsyncMock(return_value={"roles": ["member"], "is_system_admin": False, "domain_id": "domain-a"}))
+    monkeypatch.setattr(auth, "_resolve_project_authority", lambda *a, **k: {"roles": ["member"], "is_system_admin": False, "domain_id": "domain-a"})
+    monkeypatch.setattr(api_keys, "resolve_domain_authority", AsyncMock(side_effect=domain_authority))
+    members = {"manager": "Manager", "alice": "Alice"}
+    monkeypatch.setattr(store, "_domain_users", {})
+    monkeypatch.setattr(store, "_lookup_domain_users", lambda domain_id: dict(members) if domain_id == "domain-a" else {})
+
+    async def personal(owner, name):
+        row, _ = store._new_key(name, ("compat:completions:write",), expires_at=None, key_kind="personal",
+                                owner_user_id=owner, created_by_user_id=owner)
+        async with key_db() as session, session.begin():
+            session.add(row)
+            await session.flush()
+        return row
+
+    alice = await personal("alice", "alice-laptop")
+    await personal("outsider", "outsider-secret-name")
+    service, _ = store._new_key("pipeline", ("compat:completions:write",), expires_at=None, key_kind="service",
+                                owner_domain_id="domain-a", created_by_user_id="alice")
+    async with key_db() as session, session.begin():
+        session.add(service)
+        await session.flush()
+
+    def session(user, project="project-a"):
+        return {"X-Auth-Token": user, "X-Project-Id": project}
+
+    path = "/v1/service-keys/member-keys"
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        assert (await client.get(path, headers=session("alice"))).status_code == 403
+        assert (await client.get(path, headers=session("manager", "project-b"))).status_code == 403
+        listed = await client.get(path, headers=session("manager"))
+        assert listed.status_code == 200, listed.text
+        body = listed.json()
+        assert [(k["id"], k["owner_user_id"], k["owner_user_name"], k["key_kind"]) for k in body] == [
+            (alice.id, "alice", "Alice", "personal")]
+        assert "outsider-secret-name" not in listed.text and "key" not in body[0] and "key_hash" not in body[0]
+        services = (await client.get("/v1/service-keys", headers=session("manager"))).json()
+        assert [(k["name"], k["created_by_user_name"]) for k in services] == [("pipeline", "Alice")]
+        assert (await client.post(path, headers=session("manager"), json={})).status_code == 405
+
+        def unreadable(domain_id):
+            raise ValueError("Incomplete Keystone identity collection")
+
+        monkeypatch.setattr(store, "_domain_users", {})
+        monkeypatch.setattr(store, "_lookup_domain_users", unreadable)
+        assert (await client.get(path, headers=session("manager"))).status_code == 503
+        # The service-key list only loses the creator name; it never fails on a directory outage.
+        degraded = await client.get("/v1/service-keys", headers=session("manager"))
+        assert degraded.status_code == 200 and degraded.json()[0]["created_by_user_name"] is None

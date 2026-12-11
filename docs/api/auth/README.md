@@ -35,6 +35,8 @@ Content-Type: application/json
 
 `GET/POST /v1/service-keys`, `GET /v1/service-keys/issuance-policy`, `PATCH /v1/service-keys/{id}/limits`, `DELETE /v1/service-keys/{id}`는 현재 도메인의 관리자만 호출할 수 있다. 요청마다 Keystone 사람 세션과 현재 도메인 관리자 권한을 확인한다. 요청에 다른 도메인을 지정하지 않는다. `GET /v1/admin/service-keys`는 시스템 관리자용 전체 인벤토리다.
 
+`GET /v1/service-keys/member-keys`는 같은 도메인 관리자만 호출할 수 있고, Keystone 홈 도메인이 현재 도메인인 사용자의 개인 키를 메타데이터(소유자 이름·접두사·한도·사용량·상태)만 읽기 전용으로 반환한다. 디렉터리를 완전히 읽지 못하면 부분 목록 대신 503을 반환한다. `GET /v1/service-keys` 항목에는 `created_by_user_name`(확인할 수 없으면 null)이 포함된다. 개인 키는 소유자 본인만 `GET /v1/api-keys`로 볼 수 있다.
+
 `GET /v1/service-keys/issuance-policy`는 `POST /v1/service-keys`가 받는 scope를 그대로 반환한다. 관리자 자신의 프로젝트 역할은 결과를 좁히지 않는다.
 
 ```json
