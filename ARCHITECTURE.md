@@ -6,7 +6,7 @@ Lumen은 owned provider transport(`provider_client` + private Bifrost converter)
 
 - Repository: https://github.com/openstack-afterglow/lumen
 - 분석 기준: `dev` branch, 현재 working tree source와 설정
-- 버전: package/runtime/lock/Kolla image default는 `0.6.27`(승인된 stdio sandbox 프로필 `ui5-webcomponents` 추가와 이미지·manifest pin 갱신, DB 변경 없음; 릴리스 준비). 직전 `0.6.26`은 관리자 통계 이름 조회와 공유 Keystone 클라이언트를 배포했다. 선택 도구 sandbox runtime은 `0.6.27` 배포와 함께 DMS Lab 정적 Kubernetes pool로 활성화하며 수용 evidence는 `docs/testing.md`에 기록한다.
+- 버전: package/runtime/lock/Kolla image default는 `0.6.28`(컨트롤러 컨테이너 진입점 `python -m lumen.controller`가 실제로 컨트롤러를 시작하도록 `__main__` guard 추가, DB 변경 없음; 릴리스 준비). 직전 `0.6.27`은 승인된 stdio sandbox 프로필 `ui5-webcomponents`와 이미지·manifest pin을 배포했고, `0.6.26`은 관리자 통계 이름 조회와 공유 Keystone 클라이언트를 배포했다. 선택 도구 sandbox runtime은 DMS Lab 정적 Kubernetes pool(`chat-tools`)로 활성화한다.
 - 주요 실행 단위: FastAPI API(`lumen/main.py`), durable worker(`lumen/worker.py`), migration CLI(`lumen/scripts/migrate.py`), migration 이후 provider bootstrap CLI(`lumen/scripts/seed_providers.py`), 독립 `lumen-sdk`, 선택적 local Console(`lumen_console/`)
 
 짧게 말하면 대부분의 HTTP route는 인증·scope·입력 검증과 journal 조회만 담당하고, `chat_admission`이 실행에 필요한 권한·context·provider/model·extension snapshot을 고정한다. `durable_runs`가 MariaDB transaction으로 intent/run/event를 기록하고, worker가 lease를 획득해 provider·tool을 실행한다. Redis는 일반 run wakeup 최적화지만 realtime 한 번 쓰는 connect ticket에는 필수다. Realtime 예외는 API WebSocket process가 직접 lease를 소유하며 양방향 provider audio를 relay/정산한다.
@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "50a1b5a7e8007eed22e3e8e9def15de375c1885b8b157bd754efb70b93f5975a",
-  "reviewed_at": "2026-12-11T08:57:24Z",
-  "summary": "0.6.27: generator tests made synchronous for the sandbox package CI job; reviewed stdio sandbox profile and manifest pin"
+  "source_sha256": "95029fbd29ffb2d120d8625d7fdf1eec0142b6e49b33acc48f8d6c9e2b084917",
+  "reviewed_at": "2026-12-11T09:45:13Z",
+  "summary": "0.6.28: controller module entrypoint guard and behavior test; version bump"
 }
 ```
 <!-- architecture-review:end -->

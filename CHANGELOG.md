@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.28 — 2026-12-11 (release candidate)
+
+- **수정 / Fix:** `python -m lumen.controller`가 `__main__` 진입점 없이 즉시 종료(코드 0, 출력 없음)해 컨트롤러 컨테이너가 동작하지 않던 문제를 고쳤다. 컨테이너 CMD와 Kolla role이 이 형태를 쓴다. / `python -m lumen.controller` imported the module and exited 0 without starting the controller, so the controller container never ran; it now starts the controller.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.27 — 2026-12-11 (release candidate)
 
 - **릴리스 / Release:** 승인된 stdio 프로필(UI5 Web Components 문서 도구)을 sandbox image/manifest에 추가하고 DMS Lab의 gVisor Kubernetes sandbox pool을 처음 활성화하는 릴리스. / Adds the reviewed stdio profile and ships with the first activation of the DMS Lab gVisor Kubernetes sandbox pool.
