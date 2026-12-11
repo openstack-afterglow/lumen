@@ -60,7 +60,7 @@ class TestStorePureLogic:
     def test_expiry_serialization_includes_utc_for_mysql_datetime(self):
         row = SimpleNamespace(
             key_kind="personal",
-            id=1, name="n", key_prefix="sk-afgl-AbCd", scopes=["models:read"], is_active=True, created_by_user_id="u",
+            id=1, name="n", key_prefix="sk-afgl-AbCd", scopes=["models:read"], is_active=True, created_by_user_id="u", created_domain_id=None, owner_domain_id=None,
             owner_monthly_credit_limit=None, admin_monthly_credit_limit=None, owner_weekly_credit_limit=None,
             created_at=None, last_used_at=None, revoked_at=None,
             expires_at=datetime(2099, 1, 1),
@@ -80,7 +80,7 @@ class TestStorePureLogic:
             last_used_at=None,
             created_at=None,
             scopes=["models:read"],
-            created_by_user_id="u",
+            created_by_user_id="u", created_domain_id=None, owner_domain_id=None,
             revoked_at=None,
             expires_at=None,
             owner_monthly_credit_limit=Decimal("50.5"),
@@ -108,7 +108,7 @@ class TestStorePureLogic:
 
     def test_public_admin_includes_owner_ids(self):
         row = SimpleNamespace(
-            key_kind="personal", owner_domain_id=None, created_by_user_id=None,
+            key_kind="personal", owner_domain_id=None, created_by_user_id=None, created_domain_id=None,
             id=1,
             name="n",
             key_prefix="sk-afgl-AbCd",
@@ -235,7 +235,7 @@ class TestStorePureLogic:
                 return False
 
         row = SimpleNamespace(
-            key_kind="personal", owner_domain_id=None, created_by_user_id=None,
+            key_kind="personal", owner_domain_id=None, created_by_user_id=None, created_domain_id=None,
             id=1,
             key_prefix="sk-afgl-test",
             name="test-key",
@@ -325,7 +325,7 @@ class TestStorePureLogic:
             last_used_at=None,
             created_at=None,
             scopes=["models:read"],
-            created_by_user_id="u",
+            created_by_user_id="u", created_domain_id=None, owner_domain_id=None,
             revoked_at=None,
             expires_at=None,
             owner_user_id="u-owner",
@@ -600,6 +600,7 @@ class TestRouter:
             *,
             expires_at=None,
             credential_authority=None,
+            created_domain_id=None,
         ):
             return {
                 "id": 1,
@@ -627,6 +628,7 @@ class TestRouter:
             *,
             expires_at=None,
             credential_authority=None,
+            created_domain_id=None,
         ):
             captured.update(
                 user_id=user_id,
@@ -916,3 +918,48 @@ class TestRouter:
         monkeypatch.setattr(aks, "revoke_key", fake_revoke)
         resp = await client.delete(f"{_USER_KEYS}/999")
         assert resp.status_code == 403
+
+
+class TestCreationDomain:
+    """A key records the domain of the project that was active when it was created."""
+
+    @staticmethod
+    def _row(**values):
+        from lumen.models.chat_db import ChatApiKey
+
+        base = dict(id=1, name="k", key_kind="personal", key_prefix="sk-afgl-aaaa", scopes=[], is_active=True,
+                    credential_kind="api_key", created_at=datetime.now(UTC), owner_user_id="u1")
+        return ChatApiKey(**(base | values))
+
+    def test_public_payload_reports_creation_domain_or_null_for_legacy_keys(self):
+        assert aks._public(self._row(created_domain_id="dom-a"))["created_domain_id"] == "dom-a"
+        assert aks._public(self._row())["created_domain_id"] is None
+        service = self._row(key_kind="service", owner_user_id=None, owner_domain_id="dom-svc")
+        assert aks._public_admin(service)["created_domain_id"] == "dom-svc"
+
+    @pytest.mark.asyncio
+    async def test_prepare_key_record_stores_the_active_projects_domain(self, monkeypatch):
+        async def allowed(*_args, **_kwargs):
+            return frozenset({"native:keys:write", "compat:completions:write"})
+
+        monkeypatch.setattr(aks, "current_issuance_scopes", allowed)
+        row, raw = await aks.prepare_key_record("u1", "p1", "cli", ["compat:completions:write"], created_domain_id="dom-a")
+        assert row.created_domain_id == "dom-a" and row.key_kind == "personal" and row.owner_domain_id is None
+        assert raw.startswith("sk-")
+
+    @pytest.mark.asyncio
+    async def test_domain_names_are_resolved_once_per_ttl_and_unknown_stays_null(self, monkeypatch):
+        calls = []
+
+        def lookup(ids):
+            calls.append(list(ids))
+            return {i: ("dmslab" if i == "dom-a" else None) for i in ids}
+
+        monkeypatch.setattr(aks, "_lookup_domain_names", lookup)
+        monkeypatch.setattr(aks, "_domain_names", {})
+        items = [{"created_domain_id": "dom-a"}, {"created_domain_id": "dom-b"}, {"created_domain_id": None},
+                 {"created_domain_id": "dom-a"}]
+        await aks.attach_domain_names(items)
+        assert [item.get("created_domain_name") for item in items] == ["dmslab", None, None, "dmslab"]
+        await aks.attach_domain_names([{"created_domain_id": "dom-a"}])
+        assert calls == [["dom-a", "dom-b"]]

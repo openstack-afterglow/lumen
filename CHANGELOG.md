@@ -5,7 +5,8 @@
 ## 0.6.28 — 2026-12-11 (release candidate)
 
 - **수정 / Fix:** `python -m lumen.controller`가 `__main__` 진입점 없이 즉시 종료(코드 0, 출력 없음)해 컨트롤러 컨테이너가 동작하지 않던 문제를 고쳤다. 컨테이너 CMD와 Kolla role이 이 형태를 쓴다. / `python -m lumen.controller` imported the module and exited 0 without starting the controller, so the controller container never ran; it now starts the controller.
-- **DB 영향 / Database impact:** 없음 / None.
+- **API 키 생성 도메인 / API key creation domain (migration 044):** API 키 목록(`GET /v1/api-keys`, 서비스 키 목록, 관리자 키 목록)에 `created_domain_id`·`created_domain_name`을 추가했다. 새 키는 발급 시 활성 프로젝트의 도메인을 기록하고 서비스 키는 소유 도메인을 보여 준다. 이전에 만든 키는 알 수 없으면 null이며 소유·청구는 바꾸지 않는다. / Key lists now report the Keystone domain of the project that was active when the key was created (`created_domain_id`, `created_domain_name`; service keys show their owning domain). Older keys are null when unknown. Ownership and billing are unchanged.
+- **DB 영향 / Database impact:** additive migration 044 (`chat_api_keys.created_domain_id` nullable + index). 배포 전 백업, 이전 이미지는 새 열을 무시한다. / Additive migration 044; older images ignore the column.
 
 ## 0.6.27 — 2026-12-11 (release candidate)
 

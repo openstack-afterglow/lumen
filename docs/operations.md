@@ -1016,3 +1016,14 @@ context limit: saving another capability toggle retains the detected catalog opt
 Use explicit capability controls rather than an empty list to disable reasoning.
 Live model-discovery display names are retained, including uncatalogued IDs and compatible
 endpoints; compatible IDs still receive no bundled kind, price or capability annotations.
+
+### DMS Lab static Kubernetes sandbox pool (activated 2026-12-11)
+
+The DMS Lab pool `chat-tools` uses the static `kubernetes_clusters` profile `drover-lumen-tools` on the Drover cluster `lumen-sandbox-k3s` (project `lumen-service`, k3s v1.34.1, one server plus one agent, gVisor `runsc` RuntimeClass `gvisor` pinned to the agent). Operator facts, not source defaults:
+
+- The controller runs only on `dms-controller1` (`enable_lumen_controller: false` in the other controllers' `host_vars`); its listener certificate has the SAN `172.30.0.11`, `controller_url` is `https://172.30.0.11:8013`, and sandbox Pods reach it through `bootstrap_egress_cidrs=["172.30.0.11/32"]`.
+- The controller credential is the namespaced ServiceAccount `lumen-controller` (RoleBinding to the Drover-provisioned Role, plus a ClusterRole limited by `resourceNames` to `get` the sandbox namespace and the `gvisor` RuntimeClass). Its token is a long-lived ServiceAccount token Secret; rotate by deleting and recreating the Secret and copying the new token to `kubernetes/drover-lumen-tools/token`.
+- The qualification report is regenerated whenever the pool (image digest, paths, egress, limits) changes, because `pool_digest` binds it. Evidence for `runtime_probe_sha256`/`cni_probe_sha256` comes from real probes: a gVisor pod (guest kernel, `NoNewPrivs`, empty `CapEff`), the host pod-cgroup `pids.max` (kubelet limit 256), and a curl matrix in a default-deny namespace compared with an unrestricted baseline.
+- Pod traffic to the OpenStack metadata IP `169.254.169.254` was reachable even under default-deny. Both k3s nodes therefore run `lumen-sandbox-metadata-block.service`, which installs `iptables -t raw -I PREROUTING -s 10.42.0.0/16 -d 169.254.169.254 -j DROP` at boot; re-run the CNI probe after any node rebuild.
+- Egress is `public` (TCP 80/443 to non-private space) with the DNS servers `8.8.8.8` and `8.8.4.4`; `1.1.1.1` is filtered by the lab network.
+- Pool limits: 2 replicas, 1 GiB memory, 1000 millicores, 256 pids, 256 MiB workspace; the sandbox image is pinned by digest and its tool manifest copy must match `tool_manifest_sha256` on the controller and every worker.

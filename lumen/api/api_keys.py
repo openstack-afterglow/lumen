@@ -146,6 +146,7 @@ async def create_api_key(body: ApiKeyCreateBody, token_info: dict = Depends(get_
             body.weekly_credit_limit,
             expires_at=body.expires_at,
             credential_authority=credential_authority_snapshot(token_info),
+            created_domain_id=token_info.get("domain_id"),
         )
     except _EXC as exc:
         raise _http(exc) from exc

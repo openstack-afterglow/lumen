@@ -634,6 +634,8 @@ class ChatApiKey(Base):
     key_kind: Mapped[str] = mapped_column(VARCHAR(16), nullable=False, default="personal", server_default="personal")
     owner_domain_id: Mapped[str | None] = mapped_column(VARCHAR(64))
     created_by_user_id: Mapped[str | None] = mapped_column(VARCHAR(64))
+    # Domain of the project active at creation; NULL = unknown (older key). Informational: not ownership or billing.
+    created_domain_id: Mapped[str | None] = mapped_column(VARCHAR(64))
     name: Mapped[str] = mapped_column(VARCHAR(100), nullable=False, default="")
     key_prefix: Mapped[str] = mapped_column(VARCHAR(24), nullable=False)  # 표시용(시크릿 아님)
     key_hash: Mapped[str] = mapped_column(CHAR(64), nullable=False)  # SHA-256 hex

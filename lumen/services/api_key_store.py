@@ -8,10 +8,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import hmac
 import logging
 import secrets
+import time
 from collections.abc import Iterable
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -243,6 +245,10 @@ def _public(
         "created_at": _iso(row.created_at),
         "revoked_at": _iso(row.revoked_at),
         "expires_at": _iso(expires_at),
+        # Informational origin of the key (domain of the active project when it was created); service keys fall
+        # back to their owning domain. Null for keys created before the origin was recorded.
+        "created_domain_id": row.created_domain_id or row.owner_domain_id,
+        "created_domain_name": None,
     }
 
 
@@ -319,6 +325,7 @@ async def prepare_key_record(
     expires_at: datetime | None = None,
     credential_kind: str = "api_key",
     credential_authority: dict | None = None,
+    created_domain_id: str | None = None,
 ) -> tuple[ChatApiKey, str]:
     """Revalidate issue authority before generating a one-time hashed credential."""
     validated_scopes = _valid_scopes(list(scopes))
@@ -335,6 +342,7 @@ async def prepare_key_record(
         owner_user_id=user_id,
         owner_project_id=project_id if credential_kind == "claude_gateway" else None,
         created_by_user_id=user_id,
+        created_domain_id=created_domain_id,
     )
 
 
@@ -361,13 +369,17 @@ async def create_key(
     *,
     expires_at: datetime | None = None,
     credential_authority: dict | None = None,
+    created_domain_id: str | None = None,
 ) -> dict:
     """새 API 키 발급. 반환 dict 의 `key` 는 평문(1회만 노출) — 이후 조회 불가."""
     monthly = _validate_credit_limit(monthly_credit_limit, label="월")
     weekly = _validate_credit_limit(weekly_credit_limit, label="주간")
     row, raw = await prepare_key_record(user_id, project_id, name, scopes, expires_at=expires_at,
-                                        credential_authority=credential_authority)
-    return await _persist_key(row, raw, monthly, weekly)
+                                        credential_authority=credential_authority,
+                                        created_domain_id=created_domain_id)
+    created = await _persist_key(row, raw, monthly, weekly)
+    await attach_domain_names([created])
+    return created
 
 
 async def create_service_key(
@@ -389,8 +401,11 @@ async def create_service_key(
     row, raw = _new_key(
         name, validated_scopes, expires_at=validate_expires_at(expires_at), key_kind="service",
         credential_kind="api_key", owner_domain_id=domain_id, created_by_user_id=created_by_user_id,
+        created_domain_id=domain_id,
     )
-    return await _persist_key(row, raw, monthly, weekly)
+    created = await _persist_key(row, raw, monthly, weekly)
+    await attach_domain_names([created])
+    return created
 
 
 async def _persist_key(row: ChatApiKey, raw: str, monthly: Decimal | None, weekly: Decimal | None) -> dict:
@@ -448,13 +463,52 @@ def _public_owner(
     )
 
 
+_DOMAIN_NAME_TTL_SECONDS = 300.0
+_domain_names: dict[str, tuple[float, str | None]] = {}
+
+
+def _lookup_domain_names(domain_ids: list[str]) -> dict[str, str | None]:
+    """Resolve Keystone domain names with the service identity (the caller token may not read domains)."""
+    from lumen import auth
+
+    try:
+        ks = auth._get_admin_ks_client()
+    except Exception:
+        logger.warning("API key domain names unavailable: identity client", exc_info=True)
+        return dict.fromkeys(domain_ids)
+    result: dict[str, str | None] = {}
+    for domain_id in domain_ids:
+        try:
+            result[domain_id] = getattr(ks.domains.get(domain_id), "name", None) or None
+        except Exception:
+            logger.warning("API key domain name lookup failed", exc_info=True)
+            result[domain_id] = None
+    return result
+
+
+async def attach_domain_names(items: list[dict]) -> list[dict]:
+    """Fill ``created_domain_name`` for keys whose creation domain is known; unknown stays null."""
+    ids = {item.get("created_domain_id") for item in items if item.get("created_domain_id")}
+    now = time.monotonic()
+    missing = sorted(i for i in ids if i not in _domain_names or now - _domain_names[i][0] > _DOMAIN_NAME_TTL_SECONDS)
+    if missing:
+        resolved = await asyncio.to_thread(_lookup_domain_names, missing)
+        for domain_id, name in resolved.items():
+            _domain_names[domain_id] = (now, name)
+    for item in items:
+        domain_id = item.get("created_domain_id")
+        if domain_id:
+            item["created_domain_name"] = _domain_names.get(domain_id, (0.0, None))[1]
+    return items
+
+
 async def list_keys(user_id: str) -> list[dict]:
     """List the caller's personal model keys independent of their origin project."""
-    return await _list_owned_keys(user_id=user_id)
+    return await attach_domain_names(await _list_owned_keys(user_id=user_id))
 
 
 async def list_service_keys(domain_id: str) -> list[dict]:
-    return await _list_owned_keys(domain_id=domain_id)
+    return await attach_domain_names(await _list_owned_keys(domain_id=domain_id))
 
 
 async def _list_owned_keys(*, user_id: str | None = None, domain_id: str | None = None) -> list[dict]:
@@ -580,10 +634,12 @@ async def list_keys_admin(
                         week_usage=week_usages.get(row.id, Decimal("0")),
                     )
                 )
-            return {"items": items, "next_before_id": next_before_id}
+            admin_page = {"items": items, "next_before_id": next_before_id}
     except OperationalError as exc:
         mark_db_unhealthy()
         raise ApiKeyStorageUnavailable("chat DB 오류") from exc
+    await attach_domain_names(admin_page["items"])
+    return admin_page
 
 
 async def update_admin_limits(
