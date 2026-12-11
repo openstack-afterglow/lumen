@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "1f067eb398713371cc17330361ec585b133bc3cab12cd557ff072473079a3c7e",
-  "reviewed_at": "2026-12-11T08:44:50Z",
-  "summary": "0.6.27 release bump: reviewed stdio sandbox profile and manifest pin; version, lock, Kolla image default, CHANGELOG"
+  "source_sha256": "50a1b5a7e8007eed22e3e8e9def15de375c1885b8b157bd754efb70b93f5975a",
+  "reviewed_at": "2026-12-11T08:57:24Z",
+  "summary": "0.6.27: generator tests made synchronous for the sandbox package CI job; reviewed stdio sandbox profile and manifest pin"
 }
 ```
 <!-- architecture-review:end -->
