@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-## 0.6.29 — 2026-12-11 (release candidate)
+## 0.6.30 — 2026-12-11 (release candidate)
+
+- **도메인 풀 지연 수정 / Domain pool stall fix:** 서비스 키 호출이 도메인 풀을 잡는 동안 키 한도 합계(`chat_usage_logs`를 키별로 합산)를 계산해, 사용 이력이 큰 키가 있으면 호출마다 1초 이상 풀 잠금을 점유했다. 같은 풀을 쓰는 다른 사용자의 웹 채팅이 잠금 대기 끝에 실패했다. migration 045가 합계용 커버링 인덱스(`idx_chat_usage_api_key_cost`)를 추가한다. / Key-cap sums over a large per-key usage history ran under the payer lock and made other users of the same pool time out; migration 045 adds a covering index.
+- **호출당 보유 상한 / Per-call hold:** 도메인 결제 호출이 카탈로그에 한도가 없는 모델(예: Claude)일 때 전체 컨텍스트를 선불 풀에서 잡던 것을, 요청이 텍스트 블록만 포함하면 직렬화된 요청 크기(+4096 +16×메시지·도구 수)로 줄인다. 이미지·파일·오디오·알 수 없는 블록은 그대로 전체 컨텍스트를 잡는다. / A domain-paid call on a model without a catalog bound now holds the serialized request size (plus framing allowance) when the request is text-only; anything provider-measured keeps the whole context.
+- **DB 영향 / Database impact:** additive migration 045 (index only; the old indexes stay). 배포 전 확인한 사본 기준 인덱스 생성 약 1초. / Additive index migration, about one second on a copy of the 230k-row table.
+
+## 0.6.29 — 2026-12-11 (tagged; superseded by 0.6.30 before rollout)
 
 - **API 키 가시성 / API key visibility:** 개인 키는 소유자만 볼 수 있다. 도메인 관리자는 새 읽기 전용 `GET /v1/service-keys/member-keys`로 홈 도메인이 같은 사용자의 개인 키 메타데이터(소유자 이름·접두사·한도·사용량·상태)만 볼 수 있고, 시크릿은 어디에도 반환하지 않는다. Keystone 디렉터리를 완전히 읽지 못하면 부분 목록 대신 503을 반환한다. `GET /v1/service-keys` 항목에 `created_by_user_name`(확인 불가 시 null)이 추가됐다. / Personal keys stay visible to their owner only; domain managers get a read-only inventory of the domain members' personal keys (metadata only, fail-closed when the directory is incomplete), and service keys now carry `created_by_user_name`.
 - **DB 영향 / Database impact:** 없음 / None.

@@ -248,6 +248,45 @@ def _openai_image_bound(model: str, detail: object) -> int | None:
     return None
 
 
+# Content blocks whose size is fully visible in the request JSON. Anything else (images, files, audio, hosted tools,
+# unknown block types) is provider-measured, so the funding envelope stays the whole configured context.
+_TEXT_ONLY_BLOCK_TYPES = frozenset({
+    "text", "input_text", "output_text", "tool_use", "tool_result", "tool_call", "function", "function_call",
+    "function_call_output", "custom", "custom_tool_call", "custom_tool_call_output", "thinking", "redacted_thinking",
+    "reasoning", "summary_text", "reasoning_text", "refusal", "json_schema", "json_object", "auto", "any", "none",
+    "required", "tool", "ephemeral", "enabled", "disabled", "adaptive",
+})
+_SCHEMA_KEYS = frozenset({"input_schema", "parameters", "schema"})
+
+
+def _text_request_input_bound(
+    messages: list[dict], tools: list[dict] | None, prompt_options: dict | None,
+) -> int | None:
+    """Upper bound of input tokens for a request made only of text-like content, else None.
+
+    A token is never shorter than one UTF-8 byte, so the serialized request size bounds its token count; the
+    same framing allowance as the bounded OpenAI path covers per-message and per-tool wrapping the provider adds.
+    Usage above the bound cannot settle, so every content block that is not plainly text keeps the full context.
+    """
+    prompt = {"messages": messages, "tools": tools or [], "options": prompt_options or {}}
+    pending: list[Any] = [prompt]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, list):
+            pending.extend(item)
+        elif isinstance(item, dict):
+            kind = item.get("type")
+            if isinstance(kind, str) and kind not in _TEXT_ONLY_BLOCK_TYPES:
+                return None
+            pending.extend(value for key, value in item.items() if key not in _SCHEMA_KEYS)
+    try:
+        size = len(json.dumps(prompt, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode(
+            "utf-8", errors="surrogatepass"))
+    except (TypeError, ValueError):
+        return None
+    return size + 4_096 + 16 * (len(messages) + len(tools or ()))
+
+
 def _request_input_bound(
     route: dict, model: dict, *, messages: list[dict], tools: list[dict] | None, max_output: int,
     prompt_options: dict, content_growth: bool,
@@ -359,6 +398,11 @@ async def _reserve_online(
         if type(max_allowed_output) is int and max_output > max_allowed_output:
             raise CompletionError(422, "Output token budget exceeds the model limit.", code="max_output_tokens_exceeded")
         may_write_long = True
+        # Holding a whole 1M-token context for every call starves every other payer on the pool, so size the hold
+        # from the request itself whenever that is provably an upper bound.
+        text_bound = _text_request_input_bound(messages, tools, prompt_options)
+        if text_bound is not None:
+            input_bound = min(input_bound, text_bound)
     elif tool_bound_usd:
         raise CompletionError(422, "Hosted tool pricing requires a bounded model.", code="pricing_unavailable")
     else:

@@ -1457,6 +1457,7 @@ CREATE TABLE `chat_usage_logs` (
   UNIQUE KEY `event_id` (`event_id`),
   KEY `idx_chat_usage_api_key_id` (`api_key_id`,`id`),
   KEY `idx_chat_usage_api_key_created` (`api_key_id`,`created_at`),
+  KEY `idx_chat_usage_api_key_cost` (`api_key_id`,`created_at`,`source`,`credited_cost`),
   KEY `idx_chat_usage_run_id` (`run_id`),
   KEY `idx_chat_usage_provider_account` (`provider_account_id`,`created_at`),
   KEY `idx_chat_usage_project_created` (`project_id`,`created_at`),

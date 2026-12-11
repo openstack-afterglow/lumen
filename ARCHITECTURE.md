@@ -6,7 +6,7 @@ Lumen은 owned provider transport(`provider_client` + private Bifrost converter)
 
 - Repository: https://github.com/openstack-afterglow/lumen
 - 분석 기준: `dev` branch, 현재 working tree source와 설정
-- 버전: package/runtime/lock/Kolla image default는 `0.6.29`(도메인 관리자 전용 구성원 개인 키 목록 `GET /v1/service-keys/member-keys`와 서비스 키 `created_by_user_name` 추가; 릴리스 준비). 직전 `0.6.28`은 컨트롤러 컨테이너 진입점 `python -m lumen.controller`가 실제로 컨트롤러를 시작하도록 `__main__` guard 추가, API 키 목록에 생성 도메인(`created_domain_id`/`created_domain_name`) 노출, migration 044가 `chat_api_keys.created_domain_id`(NULL 허용, 정보용 생성 도메인)를 추가한다; 릴리스 준비). 직전 `0.6.27`은 승인된 stdio sandbox 프로필 `ui5-webcomponents`와 이미지·manifest pin을 배포했고, `0.6.26`은 관리자 통계 이름 조회와 공유 Keystone 클라이언트를 배포했다. 선택 도구 sandbox runtime은 DMS Lab 정적 Kubernetes pool(`chat-tools`)로 활성화한다.
+- 버전: package/runtime/lock/Kolla image default는 `0.6.30`(도메인 결제 호출의 선불 보유 상한을 텍스트 전용 요청 크기로 줄이고 `chat_usage_logs` 키별 합계용 커버링 인덱스(migration 045)를 추가해 공유 풀 잠금 대기를 줄인다; 릴리스 준비). 직전 `0.6.29`(롤아웃 전 대체)는 도메인 관리자 전용 구성원 개인 키 목록을 담았고, 그 이전 요약: (도메인 관리자 전용 구성원 개인 키 목록 `GET /v1/service-keys/member-keys`와 서비스 키 `created_by_user_name` 추가; 릴리스 준비). 직전 `0.6.28`은 컨트롤러 컨테이너 진입점 `python -m lumen.controller`가 실제로 컨트롤러를 시작하도록 `__main__` guard 추가, API 키 목록에 생성 도메인(`created_domain_id`/`created_domain_name`) 노출, migration 044가 `chat_api_keys.created_domain_id`(NULL 허용, 정보용 생성 도메인)를 추가한다; 릴리스 준비). 직전 `0.6.27`은 승인된 stdio sandbox 프로필 `ui5-webcomponents`와 이미지·manifest pin을 배포했고, `0.6.26`은 관리자 통계 이름 조회와 공유 Keystone 클라이언트를 배포했다. 선택 도구 sandbox runtime은 DMS Lab 정적 Kubernetes pool(`chat-tools`)로 활성화한다.
 - 주요 실행 단위: FastAPI API(`lumen/main.py`), durable worker(`lumen/worker.py`), migration CLI(`lumen/scripts/migrate.py`), migration 이후 provider bootstrap CLI(`lumen/scripts/seed_providers.py`), 독립 `lumen-sdk`, 선택적 local Console(`lumen_console/`)
 
 짧게 말하면 대부분의 HTTP route는 인증·scope·입력 검증과 journal 조회만 담당하고, `chat_admission`이 실행에 필요한 권한·context·provider/model·extension snapshot을 고정한다. `durable_runs`가 MariaDB transaction으로 intent/run/event를 기록하고, worker가 lease를 획득해 provider·tool을 실행한다. Redis는 일반 run wakeup 최적화지만 realtime 한 번 쓰는 connect ticket에는 필수다. Realtime 예외는 API WebSocket process가 직접 lease를 소유하며 양방향 provider audio를 relay/정산한다.
@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "a7f18e4baaf1e6b6c7eb260e3060ad800c13c12d3cf6d80049072fa6eb7da127",
-  "reviewed_at": "2026-12-11T13:02:05Z",
-  "summary": "0.6.29 manager-only member key inventory"
+  "source_sha256": "f886a84b3467390e2803ca456cffdb189c8b063b6f6c98aa18907384487a22d8",
+  "reviewed_at": "2026-12-11T14:05:45Z",
+  "summary": "0.6.30: request-sized domain holds and usage index migration 045"
 }
 ```
 <!-- architecture-review:end -->
