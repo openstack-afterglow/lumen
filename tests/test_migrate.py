@@ -178,3 +178,14 @@ def test_published027_is_unchanged_and_accounts_have_distinct_forward_identity()
     statements = migrate._statements(migrate.MIGRATIONS / manifests[account.ACCOUNT_ID].relative_path)
     assert not any("IF NOT EXISTS" in statement for statement in statements)
     assert not any("schema_migrations" in statement for statement in statements)
+
+
+def test_later_additive_usage_indexes_do_not_trip_the_028_state_comparison():
+    """Every `migrate` run re-inspects chat_usage_logs; an index added after 028 must not read as schema drift."""
+    base = "CREATE TABLE `chat_usage_logs` (\n  `id` bigint(20) NOT NULL,\n  `api_key_id` bigint(20) DEFAULT NULL,\n  PRIMARY KEY (`id`)"
+    tail = "\n) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci"
+    plain = base + tail
+    with_index = base + ",\n  KEY `idx_chat_usage_api_key_cost` (`api_key_id`,`created_at`,`source`,`credited_cost`)" + tail
+    assert account.canonical_schema(with_index) == account.canonical_schema(plain)
+    unknown = base + ",\n  KEY `idx_something_else` (`api_key_id`)" + tail
+    assert account.canonical_schema(unknown) != account.canonical_schema(plain)
