@@ -48,7 +48,7 @@ See [Authentication and API keys](api/auth/README.md) for the exact model-key al
 | Surface | Authority |
 | --- | --- |
 | `/v1/api-keys` / owner limits / revoke | Keystone session with `native:keys:read\|write\|delete` |
-| `/v1/service-keys` / `issuance-policy` / service-key limits / revoke | Current domain manager, verified live for every request |
+| `/v1/service-keys` / `issuance-policy` / `member-keys` / service-key limits / revoke | Current domain manager, verified live for every request |
 | `/v1/admin/*` | Verified human system administrator; not a reduced token or a tenant/domain admin |
 
 Stored key scope는 current owner와 original caller ceiling 안에서 허용된 registered action의 추가 ceiling이다. 발급은 `native:keys:write`와 requested scope 전체의 fresh allowed subset을 요구하며 기존 stored scopes를 자동 확대하지 않는다. `lumen/service_authority.py`의 service leaf/editor 명칭은 internal UI labels일 뿐 IAM roles가 아니다. Standard admin/manager/member는 owned action 전체, reader는 nonsecret `:read`만 eligible하며 oslo.policy는 이를 좁힐 수 있다. `@`도 reader mutation, legacy-only entitlement, foreign/private ownership 또는 global human boundary를 우회하지 못한다.

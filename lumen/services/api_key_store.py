@@ -502,13 +502,106 @@ async def attach_domain_names(items: list[dict]) -> list[dict]:
     return items
 
 
+_DOMAIN_USERS_TTL_SECONDS = 60.0
+_domain_users: dict[str, tuple[float, dict[str, str | None]]] = {}
+
+
+def _lookup_domain_users(domain_id: str) -> dict[str, str | None]:
+    """Keystone users whose home domain is ``domain_id`` (id → name), read with the service identity."""
+    from urllib.parse import urlencode
+
+    from lumen import auth
+
+    rows = auth._identity_collection(
+        auth._get_admin_ks_client(), "/users?" + urlencode({"domain_id": domain_id}), "users"
+    )
+    return {row["id"]: (row.get("name") or None) for row in rows if isinstance(row.get("id"), str)}
+
+
+async def domain_users(domain_id: str) -> dict[str, str | None]:
+    """Current members of one domain; raises when the directory cannot be read completely."""
+    now = time.monotonic()
+    cached = _domain_users.get(domain_id)
+    if cached is not None and now - cached[0] <= _DOMAIN_USERS_TTL_SECONDS:
+        return cached[1]
+    users = await asyncio.to_thread(_lookup_domain_users, domain_id)
+    _domain_users[domain_id] = (now, users)
+    return users
+
+
+async def _attach_creator_names(items: list[dict], domain_id: str) -> list[dict]:
+    """Best effort: a missing directory only leaves ``created_by_user_name`` null."""
+    try:
+        users = await domain_users(domain_id)
+    except Exception:
+        logger.warning("API key creator names unavailable: identity directory", exc_info=True)
+        users = {}
+    for item in items:
+        item["created_by_user_name"] = users.get(item.get("created_by_user_id"))
+    return items
+
+
 async def list_keys(user_id: str) -> list[dict]:
     """List the caller's personal model keys independent of their origin project."""
     return await attach_domain_names(await _list_owned_keys(user_id=user_id))
 
 
 async def list_service_keys(domain_id: str) -> list[dict]:
-    return await attach_domain_names(await _list_owned_keys(domain_id=domain_id))
+    items = await attach_domain_names(await _list_owned_keys(domain_id=domain_id))
+    return await _attach_creator_names(items, domain_id)
+
+
+async def list_member_keys(domain_id: str) -> list[dict]:
+    """Personal model keys of the users whose home domain is ``domain_id`` (metadata only, manager view).
+
+    Membership comes from the identity directory (cached for a minute). When it cannot be read completely
+    the call fails instead of returning a partial or widened list.
+    """
+    try:
+        users = await domain_users(domain_id)
+    except Exception as exc:
+        logger.warning("Member API keys unavailable: identity directory", exc_info=True)
+        raise ApiKeyStorageUnavailable("identity directory unavailable") from exc
+    if not users:
+        return []
+    factory = _require_db()
+    try:
+        async with factory() as session:
+            rows = (
+                (
+                    await session.execute(
+                        select(ChatApiKey)
+                        .where(
+                            ChatApiKey.key_kind == "personal",
+                            ChatApiKey.credential_kind == "api_key",
+                            ChatApiKey.owner_user_id.in_(list(users)),
+                        )
+                        .order_by(ChatApiKey.id.desc())
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            quotas = await _get_system_quotas_batch(session, {row.owner_user_id for row in rows})
+            key_ids = [row.id for row in rows]
+            month_usages = await _credited_costs_since_batch(session, key_ids, month_start())
+            week_usages = await _credited_costs_since_batch(session, key_ids, week_start())
+            items = []
+            for row in rows:
+                system = quotas.get(row.owner_user_id)
+                item = _public_admin(
+                    row,
+                    system_quota=system.monthly if system else None,
+                    month_usage=month_usages.get(row.id, Decimal("0")),
+                    system_weekly_quota=system.weekly if system else None,
+                    week_usage=week_usages.get(row.id, Decimal("0")),
+                )
+                item["owner_user_name"] = users.get(row.owner_user_id)
+                items.append(item)
+    except OperationalError as exc:
+        mark_db_unhealthy()
+        raise ApiKeyStorageUnavailable("chat DB 오류") from exc
+    return await attach_domain_names(items)
 
 
 async def _list_owned_keys(*, user_id: str | None = None, domain_id: str | None = None) -> list[dict]:
