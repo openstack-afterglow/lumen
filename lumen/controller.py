@@ -271,3 +271,7 @@ def main() -> None:
     except Exception:
         logger.error("controller stopped with error")
         raise
+
+
+if __name__ == "__main__":
+    main()

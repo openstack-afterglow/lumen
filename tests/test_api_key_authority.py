@@ -62,7 +62,7 @@ def key_row(**changes):
         id=7, owner_user_id="u", owner_project_id="p", is_active=True,
         revoked_at=None, expires_at=None, scopes=["models:read", _CHAT, "compat:images:write"],
         key_hash=aks._hash_key(_RAW), key_kind="personal", credential_kind="claude_gateway", last_used_at=None,
-        created_by_user_id="u",
+        created_by_user_id="u", created_domain_id=None,
     )
     fields.update(changes)
     return SimpleNamespace(**fields)
@@ -341,7 +341,7 @@ async def test_standard_roles_manage_keys_with_owner_context_and_reader_is_read_
         rename.assert_not_awaited()
         limits.assert_not_awaited()
     if expected[1] == 201:
-        create.assert_awaited_once_with("u", "p", "", [_CHAT], None, None, expires_at=None, credential_authority=None)
+        create.assert_awaited_once_with("u", "p", "", [_CHAT], None, None, expires_at=None, credential_authority=None, created_domain_id=None)
     else:
         create.assert_not_awaited()
     if expected[-1] == 204:
@@ -680,7 +680,7 @@ async def test_key_reads_report_exactly_the_enforced_model_scopes(monkeypatch, k
     session = stored_key(
         monkeypatch, credential_kind="api_key", key_kind=key_kind, scopes=list(legacy),
         owner_user_id="u" if key_kind == "personal" else None, owner_project_id="p",
-        owner_domain_id="d" if key_kind == "service" else None, created_by_user_id=created_by, name="legacy",
+        owner_domain_id="d" if key_kind == "service" else None, created_by_user_id=created_by, created_domain_id=None, name="legacy",
         key_prefix="sk-afgl-lega", owner_monthly_credit_limit=None, admin_monthly_credit_limit=None,
         owner_weekly_credit_limit=None, created_at=None,
     )

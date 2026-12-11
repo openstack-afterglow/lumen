@@ -514,6 +514,7 @@ API 키 발급·목록·이름·owner 한도 관리는 Keystone-only이며 curre
 ### API 키 관리 route
 
 - `POST /v1/api-keys`: 새 API 키 발급 (Keystone-only). Body: `name`, `scopes` (기본값 `models:read` + `compat:completions:write`도 current owner subset이어야 함), 선택적 nullable `expires_at`, `monthly_credit_limit`, `weekly_credit_limit`. 미래 timezone-aware expiry만 허용하고 UTC로 정규화하며 naive/past/equal-now 값은 422다. 이름·scope·expiry·owner 한도를 한 transaction에서 저장한다. 생략/null expiry는 기존 무만료 수명을 유지한다. 201에서만 평문 `key`를 한 번 반환하고 목록에는 hash/secret을 반환하지 않는다. Expiry는 UTC offset-bearing ISO로 조회된다. 독립형 Compose 시드 키는 `lumen-connection` CLI 매니페스트로만 확인 가능하다.
+- API 키 목록 항목(`GET /v1/api-keys`, 도메인 서비스 키 목록, 관리자 키 목록)은 `created_domain_id`(발급 당시 활성 프로젝트의 Keystone 도메인, 알 수 없으면 null — migration 044 이전 키)와 `created_domain_name`(서비스 신원으로 조회한 표시 이름, 실패하면 null)을 반환한다. 이 값은 정보용이며 소유자·청구 주체를 바꾸지 않는다. 서비스 키는 소유 도메인을 보여 준다.
 - `GET /v1/api-keys`: 소유자의 API 키 목록과 당월·당주 사용량 및 한도 projection을 반환한다. 사용량이 0인 키도 포함된다.
 - `PATCH /v1/api-keys/{key_id}`: 소유자 API 키 이름 변경. Body는 `{"name": str}`이며 `min_length=1`, `max_length=100`, 공백만 있는 이름은 422다. 폐기된 키도 이름을 바꿀 수 있다. 소유권 불일치 시 403, 키 미존재 시 404다.
 - `PATCH /v1/api-keys/{key_id}/limits`: 소유자 API 키 한도 수정. Body는 두 키가 모두 필수인 nullable `{"monthly_credit_limit": Decimal | null, "weekly_credit_limit": Decimal | null}`이며, `null` 지정 시 해당 기간의 소유자 한도를 해제한다. 소유권 불일치 시 403, 키 미존재 시 404다.
