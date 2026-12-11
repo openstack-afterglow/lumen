@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.27 — 2026-12-11 (release candidate)
+
+- **릴리스 / Release:** 승인된 stdio 프로필(UI5 Web Components 문서 도구)을 sandbox image/manifest에 추가하고 DMS Lab의 gVisor Kubernetes sandbox pool을 처음 활성화하는 릴리스. / Adds the reviewed stdio profile and ships with the first activation of the DMS Lab gVisor Kubernetes sandbox pool.
+- **DB 영향 / Database impact:** 없음 / None.
+
 - **한국어 — 관리형 stdio MCP:** 승인된 sandbox image/manifest에 UI5 Web Components 문서 도구를 추가했다. 미승인 stdio 항목은 실행할 수 없다. Markitdown은 기존 관리형 프로필을 유지한다. DB 변경 없음.
 - **English — Managed stdio MCP:** Add UI5 Web Components documentation tools to the sandbox image and manifest. Unreviewed stdio entries remain unavailable. Markitdown keeps its existing managed profile. No database change.
 
