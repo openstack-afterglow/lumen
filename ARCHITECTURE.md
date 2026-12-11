@@ -694,8 +694,8 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 {
   "schema_version": 1,
   "source_sha256": "7a88e9375c7307e5f5e54c67ac1e99211e8098612cc519622c4e046fe2ea9c8d",
-  "reviewed_at": "2026-12-11T14:22:16Z",
-  "summary": "0.6.30: request-sized domain holds, usage index migration 045 tolerated by the 028 state check"
+  "reviewed_at": "2026-12-11T15:20:36Z",
+  "summary": "docs: 0.6.30 rollout receipt"
 }
 ```
 <!-- architecture-review:end -->
