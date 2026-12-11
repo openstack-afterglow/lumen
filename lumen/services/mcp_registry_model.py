@@ -71,10 +71,14 @@ _FEATURED = {
     "https://github.com/stripe/agent-toolkit": {"https://mcp.stripe.com"},
     "https://github.com/getsentry/toolkit": {"https://mcp.sentry.dev/mcp"},
 }
-# Exact official repository -> sandbox tool profile in packages/lumen-sandbox/tools/manifest.json.
-_MANAGED_PROFILES = {
-    "https://github.com/microsoft/playwright-mcp": "playwright",
-    "https://github.com/microsoft/markitdown": "markitdown",
+# Reviewed package identities -> immutable image profiles. Registry versions and arguments
+# never select installed bytes: those are pinned by the image and tool manifest.
+_MANAGED_PACKAGES = {
+    "microsoft/playwright-mcp": ("https://github.com/microsoft/playwright-mcp", "@playwright/mcp", "playwright"),
+    "microsoft/markitdown": ("https://github.com/microsoft/markitdown", "markitdown-mcp", "markitdown"),
+    "io.github.UI5/webcomponents-mcp-server": (
+        "https://github.com/ui5/webcomponents-mcp-server", "@ui5/webcomponents-mcp-server", "ui5-webcomponents",
+    ),
 }
 
 
@@ -217,7 +221,15 @@ def build_entry(item: dict[str, Any], probe: str | None) -> dict[str, Any] | Non
     title = str(github.get("display_name") or registry_name).strip() or registry_name
     url, transport, hints, variables = "", None, [], []
     reason = None
-    managed_profile = _MANAGED_PROFILES.get(normalized_url(repository_url))
+    managed_profile = None
+    reviewed = _MANAGED_PACKAGES.get(registry_name)
+    if reviewed and not server.get("remotes"):
+        expected_repository, expected_package, profile = reviewed
+        if normalized_url(repository_url) == expected_repository and any(
+            isinstance(pkg, dict) and pkg.get("name") == expected_package
+            for pkg in server.get("packages") or []
+        ):
+            managed_profile = profile
     if managed_profile is not None:
         access = ACCESS_MANAGED
     elif supported is None:

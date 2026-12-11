@@ -475,9 +475,9 @@ def test_manifest_validation(tmp_path: Path):
 
 def test_baked_manifest_has_markitdown_with_exact_approved_effect():
     path = Path(__file__).resolve().parents[1] / "tools/manifest.json"
-    sha = "3055fcb865df3696a055019da9492f2dff00e4e1c072b64c5555b7100409992c"
+    sha = "42f00128c6ad1afda2a5f8e9eee594a4b2b3308105f7695740a5e5ed6d9499c8"
     profiles = load_manifest(path, sha)
-    assert list(profiles) == ["playwright", "filesystem", "markitdown"]
+    assert list(profiles) == ["playwright", "filesystem", "markitdown", "ui5-webcomponents"]
     profile = profiles["markitdown"]
     assert profile.command == (
         "/opt/lumen-tools/markitdown/bin/python", "-I", "/opt/lumen-tools/markitdown_server.py",

@@ -4,18 +4,18 @@
     "by_access": {
       "configure": 12,
       "credentials": 80,
-      "managed": 2,
+      "managed": 3,
       "oauth": 361,
       "open": 209,
-      "unavailable": 219,
+      "unavailable": 218,
       "unreachable": 13
     },
     "catalogued": 896,
-    "featured": 6,
-    "managed": 2,
+    "featured": 7,
+    "managed": 3,
     "registry_total": 896,
     "remote": 675,
-    "unavailable": 219
+    "unavailable": 218
   },
   "entries": [
     {
@@ -9164,17 +9164,17 @@
       "variables": []
     },
     {
-      "access": "unavailable",
+      "access": "managed",
       "description": "MCP server for UI5 Web Components development assistance",
       "docs_url": "https://github.com/UI5/webcomponents-mcp-server",
-      "featured": false,
+      "featured": true,
       "header_hints": [],
       "id": "0ecc2450a2554d8a90d1fb4c6f18b1fc",
-      "managed_profile": null,
+      "managed_profile": "ui5-webcomponents",
       "name": "UI5 Webcomponents",
       "registry_name": "io.github.UI5/webcomponents-mcp-server",
       "transport": null,
-      "unavailable_reason": "stdio_only",
+      "unavailable_reason": null,
       "url": "",
       "variables": []
     },

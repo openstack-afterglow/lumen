@@ -6,7 +6,7 @@ Lumen은 owned provider transport(`provider_client` + private Bifrost converter)
 
 - Repository: https://github.com/openstack-afterglow/lumen
 - 분석 기준: `dev` branch, 현재 working tree source와 설정
-- 버전: package/runtime/lock/Kolla image default는 `0.6.26`(관리자 통계의 사용자·프로젝트 이름을 서비스 Keystone 신원으로 조회, 관리자 Keystone 클라이언트 프로세스 공유로 요청마다 비밀번호 인증하던 지연 제거, `user-usage`의 개인 키·웹/API 구분과 `domain-usage`의 `unattributed`, DB 변경 없음; 릴리스 준비, 발행·배포 수신증은 `docs/testing.md`에 기록)이다. 직전 `0.6.25`(`1843c787`)는 `user-usage`에 사용자 이메일·도메인·`identity_status`를 추가해 2026-12-10 DMS Lab에 배포했고, `0.6.24`는 `user-usage`·`domain-usage`, `0.6.23`은 모델 등급 migration 042·043을 배포했다. 선택 도구 sandbox runtime과 Drover 활성화는 끈 상태다.
+- 버전: package/runtime/lock/Kolla image default는 `0.6.27`(승인된 stdio sandbox 프로필 `ui5-webcomponents` 추가와 이미지·manifest pin 갱신, DB 변경 없음; 릴리스 준비). 직전 `0.6.26`은 관리자 통계 이름 조회와 공유 Keystone 클라이언트를 배포했다. 선택 도구 sandbox runtime은 `0.6.27` 배포와 함께 DMS Lab 정적 Kubernetes pool로 활성화하며 수용 evidence는 `docs/testing.md`에 기록한다.
 - 주요 실행 단위: FastAPI API(`lumen/main.py`), durable worker(`lumen/worker.py`), migration CLI(`lumen/scripts/migrate.py`), migration 이후 provider bootstrap CLI(`lumen/scripts/seed_providers.py`), 독립 `lumen-sdk`, 선택적 local Console(`lumen_console/`)
 
 짧게 말하면 대부분의 HTTP route는 인증·scope·입력 검증과 journal 조회만 담당하고, `chat_admission`이 실행에 필요한 권한·context·provider/model·extension snapshot을 고정한다. `durable_runs`가 MariaDB transaction으로 intent/run/event를 기록하고, worker가 lease를 획득해 provider·tool을 실행한다. Redis는 일반 run wakeup 최적화지만 realtime 한 번 쓰는 connect ticket에는 필수다. Realtime 예외는 API WebSocket process가 직접 lease를 소유하며 양방향 provider audio를 relay/정산한다.
@@ -65,7 +65,7 @@ System administrators provision and top up pools; top-ups replay by per-domain i
 
 Catalog revision `2026-11-18` adds Gemini 2.5 Flash Image's four exact unit-priced size:quality variants at the official $0.039/image rate. `image_per_unit` alone never bypasses the existing exact-variant transport gate. Runtime administrator overrides still win; other model prices and independent package versions remain unchanged. Offline catalog/transport tests are not live-provider acceptance.
 
-`GET /v1/mcp-settings` combines registry entries, personal/global/domain connection states and managed sandbox availability. Personal `/v1/mcp-connections` and exact-domain `/v1/domains/{id}/mcp-connections` reuse the existing OAuth/activation lifecycle. Featured installation uses the admin route and never makes a catalog connection implicitly selected. Playwright and Markitdown require real sandbox manifest/image qualification; their catalog presence does not enable execution.
+`GET /v1/mcp-settings` combines registry entries, personal/global/domain connection states and managed sandbox availability. Personal `/v1/mcp-connections` and exact-domain `/v1/domains/{id}/mcp-connections` reuse the existing OAuth/activation lifecycle. Featured installation uses the admin route and never makes a catalog connection implicitly selected. The registry projects only reviewed stdio identities (registry name, repository and package name) to managed profiles: Playwright, Markitdown and UI5 Web Components. Catalog presence does not enable execution; the enabled, digest-pinned Kubernetes pool and protocol v2 are still required. The image also installs Filesystem without a registry entry. The offline build/manifest capture workflow is documented in [the sandbox image contract](packages/lumen-sandbox/IMAGE.md#adding-or-updating-a-stdio-profile).
 
 Protocol-v2 cloud bindings consume the bridge's JSON preview and require human approval for every managed external mutation, even under internal automatic mode. Discovery explains project-bound manage consent and explicit VM parameters without fabricating native identifiers. Protocol v1 intentionally retains its read-only tool set. Isolated encrypted-PostgreSQL approval/recovery checks are local evidence, not production VM acceptance.
 
@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "6c4b402f550e2bc7bce4e4ab4f694f441795ad2b0aa4844d637c75e71b93e4c4",
-  "reviewed_at": "2026-12-10T17:59:55Z",
-  "summary": "0.6.26 rollout receipt: docs/testing.md and CHANGELOG only; no source change"
+  "source_sha256": "50a1b5a7e8007eed22e3e8e9def15de375c1885b8b157bd754efb70b93f5975a",
+  "reviewed_at": "2026-12-11T08:57:24Z",
+  "summary": "0.6.27: generator tests made synchronous for the sandbox package CI job; reviewed stdio sandbox profile and manifest pin"
 }
 ```
 <!-- architecture-review:end -->

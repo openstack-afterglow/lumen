@@ -19,7 +19,7 @@ Service-native paths use `/v1/*`; the Afterglow browser uses `/api/v1/chat/*` th
 | `PATCH /v1/domains/{id}/mcp-connections/{connection_id}/activation` | Member activates only their own view for an exact `config_version`. |
 | `POST /v1/admin/mcp-registry/install-featured` | System-admin idempotent seed of credential-free featured remote templates; never implicitly selected. |
 
-Domain identity and management authority come from current native Keystone, not request-body roles. Reduced credentials and API keys cannot manage organization connections. Organization OAuth stores a shared encrypted domain-owned credential; only managers may start/disconnect it. Ordinary member responses expose presence/status, never headers or tokens. Existing personal/global OAuth endpoints remain in use. Unavailable managed Playwright/Markitdown entries are not remote-server connections.
+Domain identity and management authority come from current native Keystone, not request-body roles. Reduced credentials and API keys cannot manage organization connections. Organization OAuth stores a shared encrypted domain-owned credential; only managers may start/disconnect it. Ordinary member responses expose presence/status, never headers or tokens. Existing personal/global OAuth endpoints remain in use. Reviewed stdio entries such as Playwright, Markitdown and UI5 Web Components use `access: managed` and are not remote-server connections. The existing `managed.available` and `managed.tools` fields reflect the configured pinned sandbox manifest and protocol v2 readiness; an unreviewed stdio-only entry remains unavailable.
 
 ## 인증과 scope
 
