@@ -268,9 +268,11 @@ def schema_for(mode: str, *, domain_billing: bool = False) -> dict[str, str]:
     return schema
 
 
-# Indexes added to the seven inspected tables by migrations after 028. They are recreated by migration 031 (or the
-# bootstrap schema repair) and must not make the exact 028 state comparison reject a correctly migrated database.
-POST_CUTOVER_INDEXES = frozenset({"idx_chat_usage_user_created", "idx_chat_usage_project_created"})
+# Indexes added to the seven inspected tables by migrations after 028 (031, 045). They must not make the exact 028 state
+# comparison reject a correctly migrated database: that comparison runs on every migrate invocation.
+POST_CUTOVER_INDEXES = frozenset({
+    "idx_chat_usage_user_created", "idx_chat_usage_project_created", "idx_chat_usage_api_key_cost",
+})
 _POST_CUTOVER_KEY = re.compile(r"^(?:UNIQUE )?KEY `(" + "|".join(sorted(POST_CUTOVER_INDEXES)) + r")`")
 
 

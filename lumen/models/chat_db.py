@@ -423,6 +423,7 @@ class ChatUsageLog(Base):
         Index("idx_chat_usage_payer_domain_created", "payer_domain_id", "created_at"),
         Index("idx_chat_usage_payer_user_created", "payer_user_id", "created_at"),
         Index("idx_chat_usage_api_key_created", "api_key_id", "created_at"),
+        Index("idx_chat_usage_api_key_cost", "api_key_id", "created_at", "source", "credited_cost"),
         Index("idx_chat_usage_run_id", "run_id"),
         Index("idx_chat_usage_provider_account", "provider_account_id", "created_at"),
     )
