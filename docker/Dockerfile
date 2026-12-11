@@ -149,12 +149,15 @@ RUN uv build --wheel --out-dir /wheels ./packages/lumen-sandbox
 
 FROM python:3.12-slim AS lumen-sandbox-python-tools
 
-COPY packages/lumen-sandbox/tools/markitdown-requirements.lock /opt/lumen-tools/markitdown-requirements.lock
-RUN python3.12 -m venv /opt/lumen-tools/markitdown \
-    && /opt/lumen-tools/markitdown/bin/python -m pip install \
-       --no-cache-dir --require-hashes --only-binary=:all: \
-       -r /opt/lumen-tools/markitdown-requirements.lock \
-    && chmod -R a+rX,go-w /opt/lumen-tools
+COPY packages/lumen-sandbox/tools/*-requirements.lock /tmp/lumen-tool-locks/
+RUN set -eu; \
+    for lock in /tmp/lumen-tool-locks/*-requirements.lock; do \
+      profile="$(basename "$lock" -requirements.lock)"; \
+      venv="/opt/lumen-tools/$profile"; \
+      python3.12 -m venv "$venv"; \
+      "$venv/bin/python" -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r "$lock"; \
+    done; \
+    chmod -R a+rX,go-w /opt/lumen-tools
 COPY packages/lumen-sandbox/tools/markitdown_server.py /opt/lumen-tools/markitdown_server.py
 
 FROM python:3.12-slim AS lumen-sandbox
@@ -196,7 +199,7 @@ RUN set -eu; \
     /usr/bin/python3.12 --version
 
 COPY packages/lumen-sandbox/tools/ /opt/lumen-tools/
-COPY --from=lumen-sandbox-python-tools /opt/lumen-tools/markitdown /opt/lumen-tools/markitdown
+COPY --from=lumen-sandbox-python-tools /opt/lumen-tools/ /opt/lumen-tools/
 RUN set -eu; \
     case "$PLAYWRIGHT_CHROMIUM_SANDBOX" in true|false) ;; \
       *) echo "PLAYWRIGHT_CHROMIUM_SANDBOX must be true or false" >&2; exit 1 ;; \

@@ -5,6 +5,7 @@
   "description": "Operator-approved stdio MCP tools for the Lumen sandbox image",
   "dependencies": {
     "@modelcontextprotocol/server-filesystem": "1.0.0",
-    "@playwright/mcp": "0.0.83"
+    "@playwright/mcp": "0.0.83",
+    "@ui5/webcomponents-mcp-server": "0.1.2"
   }
 }

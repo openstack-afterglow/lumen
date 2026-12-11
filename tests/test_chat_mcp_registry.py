@@ -132,12 +132,18 @@ def test_optional_header_does_not_claim_authentication_is_required():
 
 
 @pytest.mark.parametrize(
-    ("project", "profile"), [("playwright-mcp", "playwright"), ("markitdown", "markitdown")]
+    ("registry_name", "repository", "package", "profile"),
+    [
+        ("microsoft/playwright-mcp", "microsoft/playwright-mcp", "@playwright/mcp", "playwright"),
+        ("microsoft/markitdown", "microsoft/markitdown", "markitdown-mcp", "markitdown"),
+        ("io.github.UI5/webcomponents-mcp-server", "UI5/webcomponents-mcp-server",
+         "@ui5/webcomponents-mcp-server", "ui5-webcomponents"),
+    ],
 )
-def test_official_stdio_only_featured_entries_are_managed_not_fabricated_hosts(project, profile):
+def test_reviewed_stdio_packages_are_managed_not_fabricated_hosts(registry_name, repository, package, profile):
     item = {"server": {
-        "id": project, "name": f"microsoft/{project}", "packages": [{"registry_name": "npm"}],
-        "repository": {"url": f"https://github.com/microsoft/{project}"},
+        "id": "stable", "name": registry_name, "packages": [{"name": package, "version": "upstream-latest"}],
+        "repository": {"url": f"https://github.com/{repository}"},
     }}
     result = model.build_entry(item, None)
     assert result["featured"] is True
@@ -148,14 +154,29 @@ def test_official_stdio_only_featured_entries_are_managed_not_fabricated_hosts(p
     assert result["transport"] is None
 
 
-def test_managed_requires_exact_official_repository():
+@pytest.mark.parametrize(
+    ("name", "repository", "package"),
+    [
+        ("microsoft/playwright-mcp", "impostor/playwright-mcp", "@playwright/mcp"),
+        ("impostor/playwright", "microsoft/playwright-mcp", "@playwright/mcp"),
+        ("microsoft/playwright-mcp", "microsoft/playwright-mcp", "other-package"),
+    ],
+)
+def test_lookalike_stdio_packages_stay_unavailable(name, repository, package):
     item = {"server": {
-        "id": "x", "name": "impostor/playwright", "packages": [{}],
-        "repository": {"url": "https://github.com/impostor/playwright-mcp"},
+        "id": "x", "name": name, "packages": [{"name": package}],
+        "repository": {"url": f"https://github.com/{repository}"},
     }}
     result = model.build_entry(item, None)
     assert (result["access"], result["managed_profile"], result["featured"]) == ("unavailable", None, False)
     assert result["unavailable_reason"] == "stdio_only"
+
+
+def test_reviewed_package_with_hosted_remote_keeps_remote_classification():
+    item = registry_item("mcp", repository="https://github.com/microsoft/playwright-mcp")
+    item["server"].update(name="microsoft/playwright-mcp", packages=[{"name": "@playwright/mcp"}])
+    result = model.build_entry(item, "open")
+    assert (result["access"], result["managed_profile"]) == ("open", None)
 
 
 def test_featured_remote_requires_official_repository_and_exact_endpoint():
@@ -171,7 +192,7 @@ def test_coverage_counts_include_local_only_and_managed_entries():
     remote = model.build_entry(registry_item(), "open")
     local = model.build_entry({"server": {"id": "local", "name": "org/local", "packages": [{}]}}, None)
     managed = model.build_entry({"server": {
-        "id": "pw", "name": "microsoft/playwright-mcp", "packages": [{}],
+        "id": "pw", "name": "microsoft/playwright-mcp", "packages": [{"name": "@playwright/mcp"}],
         "repository": {"url": "https://github.com/microsoft/playwright-mcp"},
     }}, None)
     result = model.coverage_counts([remote, local, managed], 3)
@@ -241,7 +262,7 @@ async def test_unavailable_install_fails_before_connection_service(monkeypatch):
 
 async def test_managed_install_fails_before_connection_service(monkeypatch):
     candidate = model.build_entry({"server": {
-        "id": "md", "name": "microsoft/markitdown", "packages": [{}],
+        "id": "md", "name": "microsoft/markitdown", "packages": [{"name": "markitdown-mcp"}],
         "repository": {"url": "https://github.com/microsoft/markitdown"},
     }}, None)
     monkeypatch.setattr(catalog, "_load", lambda: (candidate,))
@@ -271,6 +292,14 @@ def test_bundled_snapshot_has_complete_coverage_and_no_header_values():
     assert entries == sorted(entries, key=lambda candidate: (candidate["registry_name"], candidate["id"]))
     assert document["source_url"] == "https://api.mcp.github.com/v0/servers"
     assert document["coverage"] == model.coverage_counts(entries, document["registry_total"])
+    assert {
+        candidate["registry_name"]: candidate["managed_profile"]
+        for candidate in entries if candidate["access"] == "managed"
+    } == {
+        "microsoft/playwright-mcp": "playwright",
+        "microsoft/markitdown": "markitdown",
+        "io.github.UI5/webcomponents-mcp-server": "ui5-webcomponents",
+    }
     for candidate in entries:
         assert {"featured", "unavailable_reason", "managed_profile"} <= set(candidate)
         if candidate["access"] == "unavailable":
@@ -279,7 +308,7 @@ def test_bundled_snapshot_has_complete_coverage_and_no_header_values():
             assert candidate["managed_profile"] is None
         elif candidate["access"] == "managed":
             assert candidate["url"] == "" and candidate["unavailable_reason"] is None
-            assert candidate["featured"] is True and candidate["managed_profile"] in {"playwright", "markitdown"}
+            assert candidate["featured"] is True and candidate["transport"] is None
         else:
             assert model.safe_catalog_url(candidate["url"]) == candidate["url"]
             assert candidate["managed_profile"] is None

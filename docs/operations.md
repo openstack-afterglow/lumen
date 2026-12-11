@@ -390,7 +390,9 @@ Controller의 `tls`에는 `ca_file`, `ca_key_file`, `cert_file`, `key_file`, 전
 
 **Run-scoped Kubernetes MCP tool path (source-defined, native/production acceptance pending):**
 
-Protocol v2 durable worker는 자기 run lease의 owner/fence를 graph에 전달한다. Graph는 enabled Kubernetes sandbox pool의 pinned tool manifest를 읽어 승인된 Playwright/filesystem tool을 기존 effect policy·approval·durable tool segment 경로에 등록한다. 일반 remote `mcp_ids` 등록과는 별도이며, 이 로컬 stdio MCP 경로를 위해 public remote transport의 SSRF 제한을 완화하지 않는다.
+Protocol v2 durable worker는 자기 run lease의 owner/fence를 graph에 전달한다. Graph는 enabled Kubernetes sandbox pool의 pinned tool manifest를 읽어 승인된 Playwright, Filesystem, Markitdown 및 UI5 Web Components 도구를 기존 effect policy·approval·durable tool segment 경로에 등록한다. 일반 remote `mcp_ids` 등록과는 별도이며, 이 로컬 stdio MCP 경로를 위해 public remote transport의 SSRF 제한을 완화하지 않는다.
+
+Registry에서 `managed`라고 표시하는 항목도 활성 Kubernetes pool의 pinned manifest와 protocol v2가 준비될 때만 `managed_available`이 된다. StdIO-only registry 항목을 임의 설치할 수는 없다. 새 profile은 [image build 및 schema capture 절차](../packages/lumen-sandbox/IMAGE.md#adding-or-updating-a-stdio-profile)로 추가하고, 승인한 새 image digest와 그 image에서 추출한 manifest bytes/SHA-256을 함께 적용한다. UI5의 세 문서 도구는 인터넷 연결이 필요 없고, 외부 API 문서 조회 도구는 manifest에 포함하지 않는다.
 
 첫 승인된 호출은 `ensure_sandbox_for_run`으로 해당 run/pool의 sandbox를 on-demand 확보한다. Worker는 controller에서 run/resource generation/lease fence/call fingerprint에 묶인 capability를 받은 뒤 identity-pinned mTLS로 sandbox의 `POST /v1/mcp/executions`를 호출하고 `GET /v1/executions/{id}`로 결과를 회수한다. Pod 안의 승인된 stdio MCP process가 도구를 실행하며 cluster token·controller signing key는 받지 않는다. Terminal/cancel/descendant 종료는 기존 durable sandbox release intent와 controller의 exact owned-resource 회수 경로를 따른다. HTTP/SSE disconnect나 외부 connector의 세션 종료가 이 lifecycle을 대신하지 않는다.
 

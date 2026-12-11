@@ -414,11 +414,11 @@ def _image_manifest():
     return path, path.read_bytes()
 
 
-def test_image_manifest_pins_three_profiles_and_markitdown_schema():
+def test_image_manifest_pins_four_profiles_and_markitdown_schema():
     path, data = _image_manifest()
-    assert _pin(data) == "3055fcb865df3696a055019da9492f2dff00e4e1c072b64c5555b7100409992c"
+    assert _pin(data) == "42f00128c6ad1afda2a5f8e9eee594a4b2b3308105f7695740a5e5ed6d9499c8"
     profiles = load_tool_manifest(path, _pin(data))
-    assert [profile.id for profile in profiles] == ["playwright", "filesystem", "markitdown"]
+    assert [profile.id for profile in profiles] == ["playwright", "filesystem", "markitdown", "ui5-webcomponents"]
     profile = profiles[2]
     assert profile.command == (
         "/opt/lumen-tools/markitdown/bin/python", "-I", "/opt/lumen-tools/markitdown_server.py",
@@ -436,6 +436,19 @@ def test_image_manifest_pins_three_profiles_and_markitdown_schema():
     definition.validate_arguments({"uri": "file:///work/document.html"})
     with pytest.raises(ValueError):
         definition.validate_arguments({"uri": 1})
+
+
+def test_ui5_manifest_dispatches_only_reviewed_local_documentation():
+    _, data = _image_manifest()
+    profile = next(profile for profile in parse_tool_manifest(data, _pin(data)) if profile.id == "ui5-webcomponents")
+    definitions = {tool.name: tool for tool in profile.tools}
+    assert {name: tool.effect for name, tool in definitions.items()} == {
+        "get_doc": "read", "get_guidelines": "read", "list_docs": "read",
+    }
+    guidelines = definitions["get_guidelines"]
+    guidelines.validate_arguments({"framework": "react"})
+    with pytest.raises(ValueError):
+        guidelines.validate_arguments({"framework": "svelte"})
 
 
 def test_markitdown_name_collision_fails_closed():

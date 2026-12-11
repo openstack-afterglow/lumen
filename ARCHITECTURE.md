@@ -65,7 +65,7 @@ System administrators provision and top up pools; top-ups replay by per-domain i
 
 Catalog revision `2026-11-18` adds Gemini 2.5 Flash Image's four exact unit-priced size:quality variants at the official $0.039/image rate. `image_per_unit` alone never bypasses the existing exact-variant transport gate. Runtime administrator overrides still win; other model prices and independent package versions remain unchanged. Offline catalog/transport tests are not live-provider acceptance.
 
-`GET /v1/mcp-settings` combines registry entries, personal/global/domain connection states and managed sandbox availability. Personal `/v1/mcp-connections` and exact-domain `/v1/domains/{id}/mcp-connections` reuse the existing OAuth/activation lifecycle. Featured installation uses the admin route and never makes a catalog connection implicitly selected. Playwright and Markitdown require real sandbox manifest/image qualification; their catalog presence does not enable execution.
+`GET /v1/mcp-settings` combines registry entries, personal/global/domain connection states and managed sandbox availability. Personal `/v1/mcp-connections` and exact-domain `/v1/domains/{id}/mcp-connections` reuse the existing OAuth/activation lifecycle. Featured installation uses the admin route and never makes a catalog connection implicitly selected. The registry projects only reviewed stdio identities (registry name, repository and package name) to managed profiles: Playwright, Markitdown and UI5 Web Components. Catalog presence does not enable execution; the enabled, digest-pinned Kubernetes pool and protocol v2 are still required. The image also installs Filesystem without a registry entry. The offline build/manifest capture workflow is documented in [the sandbox image contract](packages/lumen-sandbox/IMAGE.md#adding-or-updating-a-stdio-profile).
 
 Protocol-v2 cloud bindings consume the bridge's JSON preview and require human approval for every managed external mutation, even under internal automatic mode. Discovery explains project-bound manage consent and explicit VM parameters without fabricating native identifiers. Protocol v1 intentionally retains its read-only tool set. Isolated encrypted-PostgreSQL approval/recovery checks are local evidence, not production VM acceptance.
 
@@ -693,9 +693,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "6c4b402f550e2bc7bce4e4ab4f694f441795ad2b0aa4844d637c75e71b93e4c4",
-  "reviewed_at": "2026-12-10T17:59:55Z",
-  "summary": "0.6.26 rollout receipt: docs/testing.md and CHANGELOG only; no source change"
+  "source_sha256": "f074a2d12fd7d2599fcc955b3b59c8bec76bf1781fe84de9bc9e2d7e01df5c13",
+  "reviewed_at": "2026-12-11T08:35:01Z",
+  "summary": "Reviewed sandbox Dockerfile, pinned npm/PyPI tools, stdio candidate capture, four-profile manifest, exact catalog join, local Docker evidence, tests; API schema, approval, egress and deployment defaults unchanged."
 }
 ```
 <!-- architecture-review:end -->

@@ -277,7 +277,7 @@ class McpProcess:
         self._stderr_task: asyncio.Task[None] | None = None
         self._poisoned = False
 
-    async def start(self) -> None:
+    async def start(self) -> dict[str, Any]:
         """Bound the complete cold handshake independently of the tools/call exchange."""
         try:
             async with asyncio.timeout(_MCP_STARTUP_TIMEOUT_SECONDS):
@@ -295,12 +295,12 @@ class McpProcess:
                     if self._stderr_task is not None:
                         self._stderr_task.cancel()
                 self._poisoned = False
-                await self._start()
+                return await self._start()
         except (Exception, asyncio.CancelledError):
             self.kill()
             raise
 
-    async def _start(self) -> None:
+    async def _start(self) -> dict[str, Any]:
         """Perform MCP handshake, requiring approved tools and ignoring advertised extras."""
         clean_env = {
             **self.profile.environment,
@@ -361,6 +361,7 @@ class McpProcess:
         if missing:
             self.kill()
             raise RuntimeError(f"missing approved tools from MCP server: {missing}")
+        return list_resp["result"]
 
     @staticmethod
     async def _drain_stderr(reader: asyncio.StreamReader) -> None:
