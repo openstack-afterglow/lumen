@@ -1,5 +1,6 @@
 """Profile generation uses the sandbox's real stdio handshake without network calls."""
 
+import asyncio
 import importlib.util
 import sys
 from pathlib import Path
@@ -52,8 +53,11 @@ for index, line in enumerate(sys.stdin):
     return sys.executable, str(script)
 
 
-@pytest.mark.asyncio
-async def test_schema_retained_and_effects_never_taken_from_server_hints(generator, server, tmp_path):
+def test_schema_retained_and_effects_never_taken_from_server_hints(generator, server, tmp_path):
+    asyncio.run(_schema_retained_and_effects_never_taken_from_server_hints(generator, server, tmp_path))
+
+
+async def _schema_retained_and_effects_never_taken_from_server_hints(generator, server, tmp_path):
     command = (*server, "normal")
     env = {"REVIEWED_ENV": "reviewed launch environment"}
     profile = await generator("fixture", command, env, {"reviewed": "read"}, tmp_path)
@@ -66,13 +70,12 @@ async def test_schema_retained_and_effects_never_taken_from_server_hints(generat
     assert subset["tools"] == profile["tools"][1:]
 
 
-@pytest.mark.asyncio
 @pytest.mark.parametrize(("mode", "effects", "include", "error"), [
     ("normal", {"stale_name": "read"}, frozenset(), "override names a tool not selected"),
     ("normal", {}, frozenset({"stale_name"}), "selection names an unadvertised tool"),
     ("page", {}, frozenset(), "paginated tools/list"),
     ("duplicate", {}, frozenset(), "duplicate tool descriptor"),
 ])
-async def test_generator_fails_closed_on_ambiguous_capture(generator, server, tmp_path, mode, effects, include, error):
+def test_generator_fails_closed_on_ambiguous_capture(generator, server, tmp_path, mode, effects, include, error):
     with pytest.raises(ValueError, match=error):
-        await generator("fixture", (*server, mode), {"REVIEWED_ENV": "value"}, effects, tmp_path, include=include)
+        asyncio.run(generator("fixture", (*server, mode), {"REVIEWED_ENV": "value"}, effects, tmp_path, include=include))
