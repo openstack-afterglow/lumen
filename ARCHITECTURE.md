@@ -694,8 +694,8 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 {
   "schema_version": 1,
   "source_sha256": "b44909876add393fa8c7ac74e80f8f520f75cde0574b62625b83f2a562dd1e48",
-  "reviewed_at": "2026-12-11T10:00:59Z",
-  "summary": "0.6.28: controller module entrypoint guard, API key creation domain (migration 044) with refreshed schema snapshot, DMS Lab sandbox runbook"
+  "reviewed_at": "2026-12-11T11:10:23Z",
+  "summary": "0.6.27/0.6.28 rollout receipts and sandbox acceptance evidence: docs/testing.md and CHANGELOG only"
 }
 ```
 <!-- architecture-review:end -->
