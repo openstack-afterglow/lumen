@@ -13,6 +13,7 @@ import json
 import secrets
 import uuid
 from copy import deepcopy
+from datetime import timedelta
 from decimal import Decimal
 
 from sqlalchemy import select, text
@@ -56,6 +57,10 @@ from .errors import (
 from .lifecycle import _renew_lease
 
 _TICKET_TTL = 60
+# An admitted session that never connects holds no credit (the reservation is taken on connect), but a
+# queued run fences its provider/model configuration. Idempotent admission replays re-issue tickets, so
+# the window outlives the longest session (900 s) before the run is closed as never connected.
+ABANDONED_SESSION_SECONDS = 15 * 60
 _SEGMENT = "realtime:1"
 _COMPARE_CONSUME = """
 local raw = redis.call('GET', KEYS[1])
@@ -673,3 +678,25 @@ async def run_realtime_session(websocket, *, run_id: str, token: str, wire: str 
         stop.set()
         heartbeat_task.cancel()
         await asyncio.gather(heartbeat_task, return_exceptions=True)
+
+
+async def expire_abandoned_sessions(*, limit: int = 100) -> list[str]:
+    """Cancel realtime sessions admitted but never connected; no provider I/O or credit hold exists for them."""
+    cutoff = _now() - timedelta(seconds=ABANDONED_SESSION_SECONDS)
+    expired: list[str] = []
+    async with _factory()() as session, session.begin():
+        runs = (await session.execute(
+            select(ChatRun).where(ChatRun.run_kind == "realtime", ChatRun.status == "queued",
+                                  ChatRun.provider_started_at.is_(None), ChatRun.lease_owner.is_(None),
+                                  ChatRun.created_at < cutoff)
+            .order_by(ChatRun.created_at).limit(limit).with_for_update(skip_locked=True)
+        )).scalars().all()
+        for run in runs:
+            run.status = "finalizing"
+            await append_event(session, run, _event(run, "run.stage.changed", {"stage": "finalizing"}))
+            run.status = "canceled"
+            await append_event(session, run, _event(run, "run.canceled", {
+                "status": "canceled", "message_id": None, "error_code": "realtime_session_not_connected",
+                "safe_message": "realtime session was never connected"}))
+            expired.append(run.id)
+    return expired

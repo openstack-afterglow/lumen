@@ -466,3 +466,52 @@ async def test_compat_gateways_route_by_wire_transport_not_renamed_selector(monk
             async with factory() as session, session.begin():
                 await session.execute(update(LlmProvider).where(LlmProvider.id.in_(created)).values(is_active=False))
         await close_db()
+
+
+async def test_never_connected_sessions_expire_and_release_the_model_configuration():
+    from lumen.models.chat_runs import ChatRunEventRow as ChatRunEvent
+    from lumen.services.providers import repository
+
+    nonce = uuid.uuid4().hex
+    user_id, project_id = f"realtime-user-{nonce}", f"realtime-project-{nonce}"
+    init_db(os.environ["DATABASE_URL"], pool_size=1, max_overflow=0)
+    factory = get_session_factory()
+    try:
+        async with factory() as session, session.begin():
+            provider = configured_provider(name=f"realtime-provider-{nonce}", provider_type="openai", is_active=True)
+            session.add(provider)
+            await session.flush()
+            model = LlmModel(provider_id=provider.id, model_name="gpt-realtime-whisper", model_kind="realtime",
+                             media_pricing={"billing_basis": "duration", "realtime_input_per_minute": "0.017"},
+                             is_active=True)
+            session.add(model)
+            await session.flush()
+            model_id = model.id
+        request = {"model_id": str(model_id), "max_duration_seconds": 10}
+        abandoned = await realtime.admit_realtime_session(request, project_id=project_id, user_id=user_id,
+            client_request_id=str(uuid.uuid4()), kind="transcription")
+        recent = await realtime.admit_realtime_session(request, project_id=project_id, user_id=user_id,
+            client_request_id=str(uuid.uuid4()), kind="transcription")
+        async with factory() as session, session.begin():
+            await session.execute(update(ChatRun).where(ChatRun.id == abandoned["session_id"]).values(
+                created_at=_now() - timedelta(seconds=realtime.ABANDONED_SESSION_SECONDS + 60)))
+
+        assert await realtime.expire_abandoned_sessions() == [abandoned["session_id"]]
+        assert await realtime.expire_abandoned_sessions() == []
+        async with factory() as session:
+            closed = await session.get(ChatRun, abandoned["session_id"])
+            assert closed.status == "canceled" and closed.reserved_credits in (None, 0)
+            assert (await session.get(ChatRun, recent["session_id"])).status == "queued"
+            last = (await session.execute(select(ChatRunEvent).where(ChatRunEvent.run_id == closed.id)
+                .order_by(ChatRunEvent.seq.desc()).limit(1))).scalar_one()
+            assert last.event_type == "run.canceled"
+
+        async with factory() as session, session.begin():
+            await session.execute(update(ChatRun).where(ChatRun.id == recent["session_id"]).values(
+                created_at=_now() - timedelta(seconds=realtime.ABANDONED_SESSION_SECONDS + 60)))
+        await realtime.expire_abandoned_sessions()
+        updated = await repository.update_model(model_id, {"media_pricing": {
+            "billing_basis": "duration", "realtime_input_per_minute": "0.02"}})
+        assert updated["media_pricing"]["realtime_input_per_minute"] == "0.02"
+    finally:
+        await close_db()

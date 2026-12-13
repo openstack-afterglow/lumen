@@ -364,6 +364,13 @@ async def _serve() -> None:
         if expired_run_ids:
             logger.info("expired durable chat inputs resumed count=%d", len(expired_run_ids))
 
+    async def expire_realtime() -> None:
+        from lumen.services.durable_runs.realtime import expire_abandoned_sessions
+
+        expired = await expire_abandoned_sessions()
+        if expired:
+            logger.info("closed never-connected realtime sessions count=%d", len(expired))
+
     async def outbox() -> None:
         # The outbox itself commits its lease before all provider/pgvector I/O.
         await process_memory_outbox(owner=registration_id)
@@ -395,6 +402,7 @@ async def _serve() -> None:
             _Maintenance("temp_purge", purge_temp, interval=3_600),
             _Maintenance("workspace_reconcile", reconcile_workspaces, interval=1.0),
             _Maintenance("input_expiry", expire_inputs, interval=1.0),
+            _Maintenance("realtime_expiry", expire_realtime, interval=60.0),
             _Maintenance("memory_extraction", extract_memory, interval=0.5),
             _Maintenance("vault_import", import_legacy_memories, interval=2.0),
         ]
