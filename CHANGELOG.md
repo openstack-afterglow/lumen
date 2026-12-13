@@ -2,7 +2,13 @@
 
 ## Unreleased
 
-## 0.6.32 — 2026-12-13 (release candidate)
+## 0.6.33 — 2026-12-13 (release candidate)
+
+- **이미지 갤러리 / Image gallery:** 완료된 이미지 실행을 소유자가 조직(Keystone 도메인)에 공유할 수 있다(`PUT /v1/chat/images/runs/{run_id}/share`, 생성 요청의 `share`). `GET /v1/chat/images/gallery?view=shared|mine`은 프롬프트·옵션·모델·토큰·비용을 함께 돌려주고, 이미지 바이트는 `GET /v1/chat/images/gallery/{run_id}/assets/{asset_id}`로 같은 규칙에서만 내려준다. 개인(Personal)·계정 도메인 이미지는 공유되지 않으며 기존 이미지는 모두 비공개로 남는다. / Owners can share completed image runs with their organization; gallery listing with prompt, options, model, tokens and cost; scoped asset streaming.
+- **채팅 이미지 생성 도구 / Chat image tool:** 일반 채팅에서 모델이 `generate_image` 도구로 실제 이미지 실행을 만들고 결과 이미지를 대화에 보여 준다. 같은 이미지 승인·가격·크레딧 경로를 쓴다. / Ordinary chat can call `generate_image`, which runs a normal image run and shows the images in the turn.
+- **DB 영향 / Database impact:** additive migration 047 (공유 플래그·출처 열). / Additive columns for sharing and chat origin.
+
+## 0.6.32 — 2026-12-13 (deployed to DMS Lab 11:22–11:30 UTC)
 
 - **오디오 스튜디오 수정 / Audio studio fix:** OpenAI 음성 합성 결과(ID3 태그 없는 MPEG Layer III 프레임)를 자산 검사기가 파일 형식 미확인으로 거부해 TTS 실행이 모두 `provider_result_unknown`으로 실패했다. 첫 프레임 헤더를 확인하고 mutagen으로 전체 스트림을 해석할 수 있을 때만 `audio/mpeg`로 인정한다(ADTS AAC 제외). / Speech output without an ID3 tag was rejected by the asset inspector, so every TTS run failed; bare MPEG Layer III streams are now recognised after a full mutagen parse.
 - **DB 영향 / Database impact:** 없음 / None.
