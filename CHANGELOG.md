@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.6.35 — 2026-12-13 (release candidate)
+## 0.6.35 — 2026-12-13 (deployed to DMS Lab 14:28–14:35 UTC; receipt in docs/testing.md)
 
 - **gpt-4o-mini-tts 토큰 과금 / Token-billed gpt-4o-mini-tts:** OpenAI 음성 응답에는 사용량이 없어 토큰 과금 TTS가 막혀 있었다. `gpt-4o-mini-tts`는 `stream_format: "sse"`로 요청해 `speech.audio.done`의 토큰 사용량(텍스트 입력·오디오 출력)으로 정산한다. `tts-1`/`tts-1-hd`는 계속 글자 과금만 가능하다. / The SSE stream's `speech.audio.done` usage settles token-priced speech.
 - **최신 Gemini 음성 모델 / Current Gemini audio models:** direct transport에 `gemini-3.8-flash-lite-tts`, `gemini-transcribe-1`, `gemini-3.5-transcribe`를 추가했다(운영 키로 Interactions API 왕복 확인).

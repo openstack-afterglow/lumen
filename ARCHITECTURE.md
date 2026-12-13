@@ -700,8 +700,8 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 {
   "schema_version": 1,
   "source_sha256": "53d59e4e42108315edf41ee990e987cc9180b80245b4657c1963a67ac305f935",
-  "reviewed_at": "2026-12-13T13:57:45Z",
-  "summary": "0.6.35: token-billed gpt-4o-mini-tts via SSE usage, current Gemini audio models, catalog 2026-12-13.1"
+  "reviewed_at": "2026-12-13T14:37:26Z",
+  "summary": "docs: 0.6.35 rollout receipt"
 }
 ```
 <!-- architecture-review:end -->
