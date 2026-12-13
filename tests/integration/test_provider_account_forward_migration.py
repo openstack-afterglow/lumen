@@ -273,10 +273,11 @@ async def test_pristine_published_upgrade_preserves_ciphertext_generations_attem
     assert after['chat_usage_logs'][1][0][:len(before['chat_usage_logs'][1][0])] == before['chat_usage_logs'][1][0]
     before_ddl, before_rows = before['chat_runs']
     after_ddl, after_rows = after['chat_runs']
-    assert after_rows == [(*row, None) for row in before_rows]
-    # 028 leaves chat_runs alone. Later migrations add indexes and a nullable payer column.
+    assert after_rows == [(*row, None, None, None) for row in before_rows]
+    # 028 leaves chat_runs alone. Later migrations add indexes, a payer and private-by-default gallery state.
     assert "idempotency" not in before_ddl and "idempotency" in after_ddl
-    assert _before_billing(after['chat_runs'], columns=("payer_domain_id",)) == _without_secondary_keys(before['chat_runs'])
+    additive_run_columns = ("payer_domain_id", "image_share_domain_id", "image_owner_name")
+    assert _before_billing(after["chat_runs"], columns=additive_run_columns) == _without_secondary_keys(before["chat_runs"])
     assert after['chat_run_providers'][1][0][:len(before['chat_run_providers'][1][0])] == before['chat_run_providers'][1][0]
     for receipt in before['schema_migrations'][1]:
         assert receipt in after['schema_migrations'][1]

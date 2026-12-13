@@ -255,7 +255,7 @@ async def test_current_member_authorizes_without_service_graph_and_revokes_with_
     _keystone(monkeypatch, assignments=assignments, rules=[],
               role_rows=[SimpleNamespace(id="member", name="member", domain_id=None)])
     current = await auth.resolve_project_authority("user", "project")
-    assert current == {"roles": ["member"], "is_system_admin": False, "domain_id": "project-domain"}
+    assert current == {"roles": ["member"], "is_system_admin": False, "domain_id": "project-domain", "gallery_domain_id": None, "keystone_user_name": None}
     assert allowed_scopes(principal(current["roles"])) == frozenset(SCOPE_CAPABILITIES)
     assignments.clear()
     with pytest.raises(HTTPException) as error:
@@ -320,7 +320,7 @@ async def test_domain_privileged_label_does_not_add_global_or_service_authority(
               role_rows=[SimpleNamespace(id="reader", name="reader", domain_id=None),
                          SimpleNamespace(id="domain-privileged", name=label, domain_id="domain")])
     current = await auth.resolve_project_authority("user", "project")
-    assert current == {"roles": ["reader"], "is_system_admin": False, "domain_id": "project-domain"}
+    assert current == {"roles": ["reader"], "is_system_admin": False, "domain_id": "project-domain", "gallery_domain_id": None, "keystone_user_name": None}
     with pytest.raises(HTTPException):
         auth.ensure_scopes(principal(current["roles"]), "compat:completions:write")
 
@@ -484,6 +484,7 @@ async def test_raw_group_system_grant_and_current_membership_are_both_required(m
                                    SimpleNamespace(id="admin", name="admin", domain_id=None)])
     assert await auth.resolve_project_authority("user", "project") == {
         "roles": [], "is_system_admin": True, "domain_id": "project-domain",
+        "gallery_domain_id": None, "keystone_user_name": None,
     }
     assert queries == [{"user": "user", "project": "project", "effective": True},
                        {"user": "user", "system": "all"}, {"group": "operators", "system": "all"}]
@@ -535,11 +536,11 @@ async def test_reduced_issued_ids_are_a_ceiling_not_an_inference_root(monkeypatc
                         role_rows=catalog, rules=rules,
                         system_assignments=[_assignment("admin", scope={"system": {"all": True}})])
     current = auth._resolve_project_authority("user", "project", issued_role_ids=("reader", "manager"))
-    assert current == {"roles": ["manager", "reader"], "is_system_admin": False, "domain_id": "project-domain"}
+    assert current == {"roles": ["manager", "reader"], "is_system_admin": False, "domain_id": "project-domain", "gallery_domain_id": None, "keystone_user_name": None}
     assert queries == [{"user": "user", "project": "project", "effective": True}]
     auth.ensure_scopes(principal(current["roles"]), "compat:completions:write")
     current = auth._resolve_project_authority("user", "project", issued_role_ids=("reader", "member"))
-    assert current == {"roles": ["reader"], "is_system_admin": False, "domain_id": "project-domain"}
+    assert current == {"roles": ["reader"], "is_system_admin": False, "domain_id": "project-domain", "gallery_domain_id": None, "keystone_user_name": None}
     with pytest.raises(HTTPException):
         auth.ensure_scopes(principal(current["roles"]), "compat:completions:write")
 

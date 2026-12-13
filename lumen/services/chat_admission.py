@@ -939,6 +939,7 @@ async def _preview_tool_schemas(
     project_id: str,
     plugin_tool_snapshots: list[dict] | None = None,
     vault_domain_id: str | None = None,
+    image_tool_enabled: bool = False,
 ) -> list[dict[str, Any]]:
     """Project exactly the schemas the first provider request will carry.
 
@@ -954,6 +955,10 @@ async def _preview_tool_schemas(
     from lumen.services.tool_runtime import bindings
 
     schemas = list(await tools.tool_schemas())
+    if image_tool_enabled:
+        from lumen.services.tool_runtime import image_tool
+
+        schemas.append(bindings._binding_schema(image_tool.binding()))
     if vault_domain_id:
         from lumen.services.vault_tools import schemas as vault_schemas
 
@@ -1377,6 +1382,16 @@ async def prepare_context_input(
     )
     capability_snapshot["extensions"] = _capability_extension_snapshot(extension_selection)
     capability_snapshot["sandbox_tools"] = sandbox_tools
+    if (
+        token_info is not None and not is_context_operation and execution_mode == "chat"
+        and agent is None and agent_budget is None and features.tool_policy.mode != "none"
+        and (features.tool_policy.approval_mode != "always" or get_settings().chat_execution_protocol_version == 2)
+    ):
+        from lumen.services import assets
+        from lumen.services.tool_runtime import image_tool
+
+        if image_tool.enabled_for(token_info) and assets.asset_pipeline_available():
+            capability_snapshot["image_tool_enabled"] = True
     if domain_id is not None:
         capability_snapshot["history_domain_id"] = domain_id
     credential_authority = credential_authority_snapshot(token_info) if token_info is not None else None
@@ -1407,6 +1422,7 @@ async def prepare_context_input(
         project_id=project_id,
         plugin_tool_snapshots=plugin_tool_snapshots,
         vault_domain_id=vault_domain_id,
+        image_tool_enabled=capability_snapshot.get("image_tool_enabled") is True,
     )
     if sandbox_tools:
         from lumen.services.infrastructure.tool_manifest import load_tool_manifest

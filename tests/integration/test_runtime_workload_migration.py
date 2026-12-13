@@ -56,6 +56,7 @@ async def test_runtime_backfill_and_batch_ledger_survive_repeat_migration(snapsh
         if re.match(r"ALTER TABLE (chat_runs|chat_batches) ", statement)
     ]
     assert len(payer_columns) == 2
+    gallery_migration = next(m for m in migrations if m.logical_id == "047-image-gallery")
     tables: list[str] = []
     run_ids = {kind: str(uuid.uuid4()) for kind in (
         "completion", "compaction", "image", "tts", "stt", "realtime",
@@ -133,6 +134,8 @@ async def test_runtime_backfill_and_batch_ledger_survive_repeat_migration(snapsh
                         tables.append(table)
                     await connection.exec_driver_sql(statement)
             for statement in payer_columns:
+                await connection.exec_driver_sql(statement)
+            for statement in _statements(MIGRATIONS / gallery_migration.relative_path):
                 await connection.exec_driver_sql(statement)
 
         async with factory() as session:

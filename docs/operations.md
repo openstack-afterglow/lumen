@@ -1,5 +1,15 @@
 # 운영 가이드
 
+## Image gallery and chat image generation (047)
+
+Apply additive migration 047 using the normal stopped-writer backup and migration procedure before starting the API and online media workers. Existing runs stay private. Native image generation and editing accept `share` (default `false`) and optional client-supplied `style` metadata; `style` is not sent to the provider. Choose sharing only for organization-project content suitable for other members. Use `GET /v1/chat/images/gallery?view=mine` to recover completed runs in the current project, or `view=shared` for organization shares. Continue with the returned opaque `next` token as `before`. Sharing and unsharing affect the whole run, including every generated image.
+
+To pin the image model used by ordinary chat's `generate_image` tool, set `[chat] chat_default_image_model_id` in `lumen.conf` or `CHAT_DEFAULT_IMAGE_MODEL_ID` to the active image model's numeric catalog row ID. If unset, the worker selects the first routable image model in catalog order. An invalid pin fails closed rather than routing somewhere else. The native text model needs tool calling; the deployment needs the existing scanner, object store and `online_media` workers. Generation draws from the same payer and image hold as the Studio and appears as a separate image run in My Images. Uncertain provider results are not retried automatically.
+
+Keep some media capacity independent of text workers if chat can saturate a shared worker pool. A text slot waits for the media run to finish; if every shared slot is waiting, queued image runs cannot start until a slot frees. The wait is bounded by `chat_compat_run_timeout_seconds`.
+
+The tool follows the ordinary chat tools switch. Protocol v2 uses the external-mutation approval policy. Protocol v1 makes it available under its normal tool policy, not under explicit always-approve policy. Explicitly budgeted agent runs do not expose the tool because its media hold is separate from the chat run's agent ceiling. Images generated in chat stay private unless later explicitly shared in the Studio.
+
 ## Agent Vault cutover (040)
 
 Migration 040 changes the chat-memory writer and vector source; never run a pre-040 writer alongside a Vault worker. Drain existing runs, stop old writers, take an encrypted backup, apply the manifest-verified migration, and start the new online-text worker. Keep admission closed until the legacy-memory import has caught up. Use the metadata-only query `SELECT vault_migration_status, COUNT(*) FROM chat_memories GROUP BY vault_migration_status` to inspect progress; NULL rows are pending or waiting for directory, encryption-key, or disabled-origin recovery. A missing or invalid `LUMEN_ENCRYPTION_KEY` pauses the whole batch and logs an error; it never seals rows. Rows whose project or domain is disabled are rechecked every 15 minutes and import automatically after re-enablement. Missing origins, unowned or deleted workspaces, malformed rows and credential-shaped content are not imported. Do not collapse them into global notes or expose their ciphertext.

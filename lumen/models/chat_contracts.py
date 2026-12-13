@@ -668,6 +668,7 @@ class ChatRunDescriptor(_StrictModel):
 
 class ChatRunResponse(_StrictModel):
     run_id: str = Field(min_length=1, max_length=36)
+    model_name: str | None = None
     status: Literal[
         "queued",
         "running",

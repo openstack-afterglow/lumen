@@ -512,6 +512,7 @@ def test_resolved_model_fences_selected_credential_generation_without_decrypting
     model = SimpleNamespace(
         id=7,
         model_name="gpt-test",
+        display_name=None,
         input_price="0.000001",
         output_price="0.000002",
         price_source="manual",
@@ -572,6 +573,7 @@ def test_resolved_model_gates_frozen_catalog_prices(monkeypatch):
     model = SimpleNamespace(
         id=7,
         model_name="fallback-model",
+        display_name=None,
         input_price=None,
         output_price=None,
         price_source=None,

@@ -30,7 +30,7 @@ class ToolBindingSession:
 class ToolExecutionResult:
     """Internal tool result; `visible=False` keeps content out of message parts and SSE."""
 
-    __slots__ = ("content", "usage", "visible", "warning_code", "status")
+    __slots__ = ("content", "usage", "visible", "warning_code", "status", "display")
 
     def __init__(
         self,
@@ -40,6 +40,7 @@ class ToolExecutionResult:
         usage: tuple[dict[str, object], ...] = (),
         warning_code: str | None = None,
         status: str = "completed",
+        display: tuple[dict[str, object], ...] = (),
     ) -> None:
         if status not in {"completed", "failed", "denied", "canceled"}:
             raise ValueError("tool execution status is invalid")
@@ -48,6 +49,7 @@ class ToolExecutionResult:
         self.usage = usage
         self.warning_code = warning_code
         self.status = status
+        self.display = display
 
 
 def execution_context(ctx: ToolContext) -> ExecutionContext:

@@ -88,6 +88,12 @@ def _intent(request: dict) -> dict:
               "n": request.get("n", 1), "source_asset_id": request.get("source_asset_id", request.get("input_asset_id"))}
     # Added only when requested so every pre-existing request keeps its idempotency fingerprint.
     intent.update(image_transport.image_options(request))
+    if request.get("share") is True:
+        intent["share"] = True
+    if request.get("style"):
+        intent["style"] = request["style"]
+    if request.get("origin_chat_run_id"):
+        intent["origin_chat_run_id"] = request["origin_chat_run_id"]
     if request.get("model_row_id") is not None:
         intent["model_row_id"] = request["model_row_id"]
     ordered = request.get("input_asset_ids")
@@ -200,6 +206,9 @@ async def prepare_image_run(request: dict, *, project_id: str, user_id: str,
     else:
         await credit.precheck(user_id, project_id, api_key_id, payer=payer)
     capability = _route_snapshot(route)
+    capability["image_model_display_name"] = route.get("display_name") or route["model_name"]
+    if "origin_chat_run_id" in intent:
+        capability["origin_chat_run_id"] = intent["origin_chat_run_id"]
     if author_route is not None:
         capability["svg_author_route"] = _route_snapshot(author_route)
     capability["effective_features"] = {}
@@ -237,6 +246,7 @@ async def persist_image_run_in_transaction(
     payer: Payer | None = None,
     workload_class: str | None = None, batch_id: str | None = None,
     allowed_scopes: frozenset[str] | None = None,
+    image_share_domain_id: str | None = None, image_owner_name: str | None = None,
 ) -> ChatRun:
     """Bind the frozen request in the caller's transaction; never commit, hold credit or wake.
 
@@ -266,6 +276,8 @@ async def persist_image_run_in_transaction(
     run = ChatRun(id=str(uuid.uuid4()), run_scope="image", run_kind="image", project_id=project_id,
         user_id=user_id, model_name=capability["model_name"], source=source, api_key_id=api_key_id,
         payer_domain_id=payer.domain_id if payer is not None else None,
+        image_share_domain_id=image_share_domain_id if intent.get("share") else None,
+        image_owner_name=image_owner_name,
         workload_class=route.workload_class, worker_pool_id=route.worker_pool_id, batch_id=batch_id,
         client_request_id=client_request_id, request_fingerprint=_fingerprint(intent), fingerprint_version=1,
         execution_protocol_version=1, capability_snapshot=capability, pricing_snapshot=pricing,
@@ -296,7 +308,8 @@ async def admit_image_run(request: dict, *, project_id: str, user_id: str, clien
                           source: str = "web", api_key_id: int | None = None,
                           payer: Payer | None = None,
                           required_scopes: tuple[str, ...] | None = None,
-                          credential_authority: dict | None = None):
+                          credential_authority: dict | None = None,
+                          image_share_domain_id: str | None = None, image_owner_name: str | None = None):
     """Preserve UUID idempotency before checks, then commit before the Redis hint."""
     from .admission import existing_run_for_intent
 
@@ -316,7 +329,8 @@ async def admit_image_run(request: dict, *, project_id: str, user_id: str, clien
             # IntegrityError replay below returns the winner. Gap locks deadlocked concurrent admissions.
             await session.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
             run = await persist_image_run_in_transaction(session, prepared, project_id=project_id, user_id=user_id,
-                client_request_id=client_request_id, source=source, api_key_id=api_key_id, payer=payer)
+                client_request_id=client_request_id, source=source, api_key_id=api_key_id, payer=payer,
+                image_share_domain_id=image_share_domain_id, image_owner_name=image_owner_name)
             created = descriptor(run)
     except IntegrityError:
         previous = await existing_run_for_intent(project_id=project_id, user_id=user_id,
@@ -346,6 +360,14 @@ async def _image_segment_start(run_id: str, *, owner: str, bound: Decimal) -> st
                 return "unknown"
             if blocked is not None:
                 return blocked
+            if origin := run.capability_snapshot.get("origin_chat_run_id"):
+                parent = await session.scalar(select(ChatRun).where(ChatRun.id == origin).with_for_update())
+                if (
+                    parent is None or (parent.user_id, parent.project_id) != (run.user_id, run.project_id)
+                    or parent.status != "running" or parent.cancel_requested_at is not None
+                    or parent.lease_expires_at is None or parent.lease_expires_at.replace(tzinfo=UTC) <= _now()
+                ):
+                    return "canceled"
             if bound <= 0 or bound >= Decimal("10000000000") or bound != bound.quantize(Decimal("0.00000001")):
                 raise DurableRunInputError("image credit reservation is invalid")
             verified = await validate_batch_media_io_in_transaction(session, run, approval)

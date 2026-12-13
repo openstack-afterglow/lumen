@@ -113,6 +113,7 @@ Type: [RunStartedEvent](#runstartedevent) \| [RunStageChangedEvent](#runstagecha
 | Field | Type | Required | Default | Notes |
 | --- | --- | --- | --- | --- |
 | `run_id` | string | yes | — | Run Id (max 36 chars) |
+| `model_name` | string \| null | no | — | Model Name |
 | `status` | enum: `queued`, `running`, `awaiting_approval`, `awaiting_input`, `waiting_children`, `waiting_resource`, `finalizing`, `completed`, `failed`, `canceled` | yes | — | Status |
 | `conversation_id` | string \| null | no | — | Conversation Id |
 | `temp_thread_id` | string \| null | no | — | Temp Thread Id |

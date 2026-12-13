@@ -363,6 +363,7 @@ def _resolved_model(model: LlmModel, provider: LlmProvider, *, ref=None, require
     ).hexdigest()
     return {
         "model_name": model.model_name,
+        "display_name": model.display_name,
         "model_kind": model_kind,
         "media_pricing": media_pricing,
         "api_model_name": api_model_name(model.model_name, provider.provider_type),

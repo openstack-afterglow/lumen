@@ -2046,6 +2046,10 @@ class _DurableExecutionHooks:
             if isinstance(raw_artifacts, list)
             else []
         )
+        if tool_name == "generate_image":
+            output_asset_ids.extend(
+                part["asset_id"] for part in display_parts if part.get("type") in {"image", "file"}
+            )
         await self._complete(
             segment_id=f"tool:{round_index}:{tool_index}",
             ordinal=round_index * 1_000 + 500 + tool_index,
@@ -2647,6 +2651,7 @@ async def execute_queued_run(run_id: str, *, owner: str, registration_id: str) -
     citations: list[dict[str, Any]] = []
     tool_invocations: dict[str, dict[str, Any]] = {}
     tool_results: dict[str, dict[str, Any]] = {}
+    temp_image_parts: list[dict[str, Any]] = []
     usage_breakdown = UsageBreakdown(0, 0)
     usage: dict[str, int] = usage_breakdown.as_usage_dict()
     managed_tool_usage: list[dict[str, Any]] = []
@@ -2702,6 +2707,10 @@ async def execute_queued_run(run_id: str, *, owner: str, registration_id: str) -
             canonical_parts.append({"type": "text", "text": content})
         if visible_reasoning:
             canonical_parts.append({"type": "reasoning", "text": visible_reasoning, "visibility": "user"})
+        canonical_parts.extend(
+            part for result in tool_results.values() if result["name"] == "generate_image"
+            for part in result["content"] if part.get("type") in {"image", "file"}
+        )
         canonical_parts.extend(tool_invocations.values())
         canonical_parts.extend(tool_results.values())
         parts = list(enumerate(canonical_parts))
@@ -2961,6 +2970,7 @@ async def execute_queued_run(run_id: str, *, owner: str, registration_id: str) -
             sandbox_lease=sandbox_lease,
             sandbox_tools=sandbox_tools,
             vault_domain_id=vault_domain_id,
+            image_tool_enabled=capability_snapshot.get("image_tool_enabled") is True,
         ).__aiter__()
         next_event_task = asyncio.create_task(anext(engine_iterator))
         lease_lost_wait_task = asyncio.create_task(lease_lost.wait())
@@ -3162,6 +3172,8 @@ async def execute_queued_run(run_id: str, *, owner: str, registration_id: str) -
                         },
                     )
                     invocation["status"] = status
+                    if visible and conversation_id is None and tool_name == "generate_image":
+                        temp_image_parts.extend(part for part in display_parts if part.get("type") in {"image", "file"})
                     if visible:
                         tool_results[call_id] = {
                             "type": "tool_result",
@@ -3299,6 +3311,7 @@ async def execute_queued_run(run_id: str, *, owner: str, registration_id: str) -
         if reasoning:
             parts.append({"type": "reasoning", "text": "".join(reasoning), "visibility": "user"})
         parts.extend(citations)
+        parts.extend(temp_image_parts)
         completed_parts = list(enumerate(parts, start=1 if parts and parts[0]["type"] == "reasoning" else 0))
         ensure_lease()
         receipts = await _completed_provider_usage(run_id)

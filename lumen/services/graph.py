@@ -1251,11 +1251,15 @@ def _build_graph(params: dict, ctx: ToolContext):
                         ),
                     )
                     components = execution_result.usage_components.get("components", [])
+                    from lumen.services.tool_runtime.image_tool import ImageToolResult
+
+                    image_parts = execution_result.image_parts if isinstance(execution_result, ImageToolResult) else []
                     return {
                         "result": execution_result.model_content,
-                        "visible": bool(execution_result.display or execution_result.artifacts),
+                        "visible": bool(execution_result.display or execution_result.artifacts or image_parts),
                         "execution_usage": components if isinstance(components, list) else [],
-                        "display": [_native_display_part(part) for part in execution_result.display],
+                        "display": [*(_native_display_part(part) for part in execution_result.display),
+                                    *(part.model_dump(mode="json") for part in image_parts)],
                         "artifacts": [artifact.model_dump(mode="json") for artifact in execution_result.artifacts],
                         "warning_code": execution_result.error_code,
                         "result_status": execution_result.status,
@@ -1276,7 +1280,7 @@ def _build_graph(params: dict, ctx: ToolContext):
                     "visible": execution_result.visible,
                     "execution_usage": list(execution_result.usage),
                     "warning_code": execution_result.warning_code,
-                    "display": [],
+                    "display": list(execution_result.display),
                     "artifacts": [],
                     "result_status": execution_result.status,
                     "error_code": execution_result.warning_code,
@@ -1668,6 +1672,7 @@ async def stream(
     sandbox_tools: list[dict[str, str]] | None = None,
     plugin_tool_snapshots: tuple[dict[str, Any], ...] = (),
     vault_domain_id: str | None = None,
+    image_tool_enabled: bool = False,
 ) -> AsyncIterator[dict]:
     """Stream chat events while awaiting durable execution-boundary hooks."""
     from lumen.services.sandbox_selection import SandboxSelectionError, validate_selection
@@ -1716,6 +1721,7 @@ async def stream(
         binding_session=contracts.ToolBindingSession(),
         plugin_tool_snapshots=tuple(plugin_tool_snapshots),
         vault_domain_id=vault_domain_id,
+        image_tool_enabled=image_tool_enabled,
     )
     if execution_protocol_version == 2:
         initial_bindings = await bindings.v2_tool_bindings(ctx)

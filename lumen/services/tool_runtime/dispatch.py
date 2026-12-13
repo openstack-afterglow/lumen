@@ -94,16 +94,20 @@ async def context_execute_result(name: str, args: dict, ctx: ToolContext) -> con
                     "Tool execution failed.", warning_code="tool_execution_failed", status="failed"
                 )
             components = result.usage_components.get("components", [])
+            from .image_tool import ImageToolResult
+
+            image_parts = result.image_parts if isinstance(result, ImageToolResult) else []
             return contracts.ToolExecutionResult(
                 "MCP 도구 실행 중 오류가 발생했습니다."
                 if binding.definition.source == "mcp" and result.status == "failed" and result.error_code in {
                     "plugin_authority_revoked", "plugin_configuration_changed", "plugin_incompatible",
                 }
                 else result.model_content,
-                visible=bool(result.display or result.artifacts),
+                visible=bool(result.display or result.artifacts or image_parts),
                 usage=tuple(components) if isinstance(components, list) else (),
                 warning_code=result.error_code,
                 status=result.status,
+                display=tuple(part.model_dump(mode="json") for part in image_parts),
             )
     if name == managed._MANAGED_SEARCH_TOOL:
         return contracts._visible_result(await managed._execute_managed_search(args, ctx))

@@ -35,6 +35,7 @@ class ToolContext:
     binding_session: object | None = None
     plugin_tool_snapshots: tuple[dict[str, Any], ...] = ()
     vault_domain_id: str | None = None
+    image_tool_enabled: bool = False
 
 
 async def tool_schemas() -> list[dict]:

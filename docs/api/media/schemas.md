@@ -56,6 +56,69 @@ Each section lists the fields of one component schema referenced by this group's
 | `events_url` | string | yes | — | Events Url (max 512 chars) |
 | `cancel_url` | string | yes | — | Cancel Url (max 512 chars) |
 
+### GalleryImage
+
+| Field | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `asset_id` | string (uuid) | yes | — | Asset Id |
+| `mime_type` | string | yes | — | Mime Type |
+| `width` | integer \| null | no | — | Width |
+| `height` | integer \| null | no | — | Height |
+| `url` | string | yes | — | Url |
+
+### GalleryItem
+
+| Field | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `run_id` | string (uuid) | yes | — | Run Id |
+| `created_at` | string (date-time) | yes | — | Created At |
+| `is_mine` | boolean | yes | — | Is Mine |
+| `shared` | boolean | yes | — | Shared |
+| `owner_name` | string \| null | yes | — | Owner Name |
+| `prompt` | string | yes | — | Prompt |
+| `model` | [GalleryModel](#gallerymodel) | yes | — |  |
+| `options` | [GalleryOptions](#galleryoptions) | yes | — |  |
+| `usage` | [GalleryUsage](#galleryusage) | yes | — |  |
+| `images` | array of [GalleryImage](#galleryimage) | yes | — | Images |
+
+### GalleryModel
+
+| Field | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `id` | integer | yes | — | Id |
+| `name` | string | yes | — | Name |
+| `display_name` | string | yes | — | Display Name |
+
+### GalleryOptions
+
+| Field | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `size` | string | yes | — | Size |
+| `quality` | string | yes | — | Quality |
+| `n` | integer | yes | — | N |
+| `background` | string \| null | no | — | Background |
+| `output_format` | string \| null | no | — | Output Format |
+| `complexity` | string \| null | no | — | Complexity |
+| `moderation` | string \| null | no | — | Moderation |
+| `style` | string \| null | no | — | Style |
+
+### GalleryPage
+
+| Field | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `items` | array of [GalleryItem](#galleryitem) | yes | — | Items |
+| `next` | string \| null | yes | — | Next |
+
+### GalleryUsage
+
+| Field | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `input_tokens` | integer | yes | — | Input Tokens |
+| `output_tokens` | integer | yes | — | Output Tokens |
+| `total_tokens` | integer | yes | — | Total Tokens |
+| `credits` | string | yes | — | Credits |
+| `cost_usd` | string \| null | yes | — | Cost Usd |
+
 ### HTTPValidationError
 
 | Field | Type | Required | Default | Notes |
@@ -84,6 +147,8 @@ Each section lists the fields of one component schema referenced by this group's
 | `complexity` | enum: `low`, `medium`, `high` \| null | no | — | Complexity |
 | `n` | integer | no | `1` | N (numeric lower bound) |
 | `provider_id` | integer \| null | no | — | Provider Id |
+| `share` | boolean | no | `false` | Share |
+| `style` | string \| null | no | — | Style |
 | `input_asset_id` | string (uuid) \| null | no | — | Input Asset Id |
 | `input_asset_ids` | array of string (uuid) \| null | no | — | Input Asset Ids |
 | `mask_asset_id` | string (uuid) \| null | no | — | Mask Asset Id |
@@ -112,6 +177,8 @@ Each section lists the fields of one component schema referenced by this group's
 | `complexity` | enum: `low`, `medium`, `high` \| null | no | — | Complexity |
 | `n` | integer | no | `1` | N (numeric lower bound) |
 | `provider_id` | integer \| null | no | — | Provider Id |
+| `share` | boolean | no | `false` | Share |
+| `style` | string \| null | no | — | Style |
 
 ### OpenAIImageGenerationRequest
 
@@ -166,6 +233,12 @@ Each section lists the fields of one component schema referenced by this group's
 | `tools` | array of map of any \| null | no | — | Tools |
 | `tool_choice` | string \| map of any \| null | no | — | Tool Choice |
 | `max_duration_seconds` | integer | no | `300` | Max Duration Seconds (numeric lower bound) |
+
+### ShareImage
+
+| Field | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `shared` | boolean | yes | — | Shared |
 
 ### SpeechRequest
 

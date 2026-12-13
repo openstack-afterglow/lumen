@@ -176,6 +176,7 @@ class Settings(BaseSettings):
     # Chat Settings
     chat_execution_protocol_version: int = 1
     chat_default_model: str = ""
+    chat_default_image_model_id: int | None = Field(default=None, gt=0)
     chat_compat_run_timeout_seconds: int = 300
     chat_credit_per_usd: float = 1000.0
     # skills.sh search and one-SKILL.md import into Lumen skills (instructions only; see services/skill_directory.py).
