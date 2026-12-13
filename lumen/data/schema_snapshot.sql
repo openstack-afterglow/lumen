@@ -1352,6 +1352,8 @@ CREATE TABLE `chat_skills` (
   `source_package_id` char(36) DEFAULT NULL,
   `source_package_version` varchar(64) DEFAULT NULL,
   `managed_by_package` tinyint NOT NULL,
+  `source_ref` varchar(300) DEFAULT NULL,
+  `source_digest` char(64) DEFAULT NULL,
   `is_active` tinyint NOT NULL,
   `created_at` datetime NOT NULL,
   `updated_at` datetime NOT NULL,

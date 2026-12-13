@@ -178,6 +178,8 @@ class Settings(BaseSettings):
     chat_default_model: str = ""
     chat_compat_run_timeout_seconds: int = 300
     chat_credit_per_usd: float = 1000.0
+    # skills.sh search and one-SKILL.md import into Lumen skills (instructions only; see services/skill_directory.py).
+    skill_directory_enabled: bool = True
     chat_default_monthly_quota: float = 100000.0
     chat_stream_enabled: bool = True
     chat_api_hosts: str = ""
