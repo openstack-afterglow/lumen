@@ -96,6 +96,10 @@ Original implementation evidence is historical and source-specific: `tests/test_
 
 `plan`/`code` 및 `delegate_agent`는 unchanged protocol2, encrypted PostgreSQL checkpointer, explicit budget/project cap을 요구한다. Children는 parent-owned approved snapshot과 atomic budget 범위만 사용한다. Same-user/project run children 조회는 `native:runs:read`를 요구한다. API-key plan/code 제한, private inventory, exact stored action scopes 및 destructive-action ownership 경계는 standard role cutover와 독립적으로 유지한다.
 
+## Skill directory import
+
+Third-party skill text is untrusted prompt content: an imported skill's instructions are injected into the system preamble of chats that select it. The directory therefore never auto-imports, shows the full previewed text with its source and SHA-256 digest, imports exactly that digest (otherwise `409 skill_changed`), keeps the skill private to the importer unless an administrator imports it globally, and imports nothing executable (no scripts, hooks, tool allow-lists or resources). Outbound access is limited to `skills.sh`, `raw.githubusercontent.com` and `api.github.com` (repository tree lookup) with validated `owner/repo` and skill identifiers, no redirects and bounded bodies. Skills.sh security-audit badges are not consulted.
+
 ## Secret과 암호화
 
 `lumen_encryption_key`는 정확히 64 hex characters여야 한다. AES-GCM/HKDF domain separation으로 chat content, inference provider key, provider billing administrator key를 각각 분리한다. Billing administrator key는 direct OpenAI/Anthropic 조직 보고서 조회에만 사용하고 모델 inference에는 전달하지 않는다. key/credential/provider secret은 API response, journal snapshot, log에 노출하지 않는다. Ordinary/Gateway API key는 SHA-256 hash만 저장하고 issuance response에서만 plaintext를 준다. Device/user code도 원문 대신 hash만 저장한다. provider projection은 billing key 값 대신 `has_billing_admin_key`만 반환한다. public/admin API key 조회 및 한도 프로젝션에서는 secret 및 hash가 제외되며 모든 한도/사용량 숫자는 고정소수점 문자열 또는 `null`로만 노출된다.

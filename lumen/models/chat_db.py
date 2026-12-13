@@ -809,6 +809,8 @@ class ChatSkill(Base):
     source_package_id: Mapped[str | None] = mapped_column(CHAR(36))
     source_package_version: Mapped[str | None] = mapped_column(VARCHAR(64))
     managed_by_package: Mapped[bool] = mapped_column(BOOLEAN, nullable=False, default=False)
+    source_ref: Mapped[str | None] = mapped_column(VARCHAR(300))
+    source_digest: Mapped[str | None] = mapped_column(CHAR(64))
     is_active: Mapped[bool] = mapped_column(BOOLEAN, nullable=False, default=True)
 
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=_now)

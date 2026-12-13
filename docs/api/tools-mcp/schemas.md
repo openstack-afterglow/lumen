@@ -175,6 +175,15 @@ instructions 는 시크릿/프로프라이어터리로 취급되어 AES-256-GCM 
 | `instructions` | string \| null | no | — | Instructions |
 | `is_active` | boolean \| null | no | — | Is Active |
 
+### SkillDirectoryImportBody
+
+| Field | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `source` | string | yes | — | Source (max 201 chars) |
+| `skill_id` | string | yes | — | Skill Id (max 100 chars) |
+| `content_digest` | string | yes | — | Content Digest |
+| `is_active` | boolean | no | `true` | Is Active |
+
 ### ValidationError
 
 | Field | Type | Required | Default | Notes |

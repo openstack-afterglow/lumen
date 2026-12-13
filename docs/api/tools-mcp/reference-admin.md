@@ -30,5 +30,6 @@
 | GET | `/v1/admin/plugins` | Installed Plugins | Keystone (X-Auth-Token), Keystone (Bearer) | — | — | 200 | `installed_plugins_v1_admin_plugins_get` |
 | GET | `/v1/admin/skills` | Admin List Skills | Keystone (X-Auth-Token), Keystone (Bearer) | — | — | 200 | `admin_list_skills_v1_admin_skills_get` |
 | POST | `/v1/admin/skills` | Admin Create Skill | Keystone (X-Auth-Token), Keystone (Bearer) | — | [SkillBody](schemas.md#skillbody) | 201 | `admin_create_skill_v1_admin_skills_post` |
+| POST | `/v1/admin/skills/directory/import` | Admin Skill Directory Import | Keystone (X-Auth-Token), Keystone (Bearer) | — | [SkillDirectoryImportBody](schemas.md#skilldirectoryimportbody) | 201 | `admin_skill_directory_import_v1_admin_skills_directory_import_post` |
 | DELETE | `/v1/admin/skills/{item_id}` | Admin Delete Skill | Keystone (X-Auth-Token), Keystone (Bearer) | — | — | 204 | `admin_delete_skill_v1_admin_skills__item_id__delete` |
 | PATCH | `/v1/admin/skills/{item_id}` | Admin Update Skill | Keystone (X-Auth-Token), Keystone (Bearer) | — | [SkillBody](schemas.md#skillbody) | 200 | `admin_update_skill_v1_admin_skills__item_id__patch` |

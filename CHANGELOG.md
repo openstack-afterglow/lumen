@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-## 0.6.30 — 2026-12-11 (release candidate)
+## 0.6.31 — 2026-12-13 (release candidate)
+
+- **스킬 디렉터리 / Skill directory:** 채팅 스킬 탭에서 skills.sh를 검색하고 `npx skills add owner/repo --skill name`·`owner/repo`·GitHub·skills.sh URL을 붙여 넣어 `SKILL.md` 하나를 스킬로 가져올 수 있다. `GET /v1/skills/directory/{status,search,resolve,preview}`, `POST /v1/skills/directory/import`, 관리자용 `POST /v1/admin/skills/directory/import`(전역 스킬). 지침 텍스트만 가져오며 스크립트·리소스·allowed-tools는 가져오지 않고, 미리 본 SHA-256과 같은 내용만 가져온다(다르면 409). 외부 접근은 `skills.sh`·`raw.githubusercontent.com`(+ 중첩 폴더용 `api.github.com`)로 고정된다. 끄려면 Kolla `lumen_skill_directory_enabled: false`. / Search skills.sh or paste an install command, preview, and import one SKILL.md as a private skill (global for administrators); instructions only, digest-pinned, fixed hosts, switch `lumen_skill_directory_enabled`.
+- **DB 영향 / Database impact:** additive migration 046 (`chat_skills.source_ref`, `source_digest`, NULL 허용). 이전 이미지는 새 열을 무시한다. / Additive nullable columns; previous images ignore them.
+
+## 0.6.30 — 2026-12-11 (published 14:40 UTC; deployed to DMS Lab 14:55–15:03 UTC)
 
 - **도메인 풀 지연 수정 / Domain pool stall fix:** 서비스 키 호출이 도메인 풀을 잡는 동안 키 한도 합계(`chat_usage_logs`를 키별로 합산)를 계산해, 사용 이력이 큰 키가 있으면 호출마다 1초 이상 풀 잠금을 점유했다. 같은 풀을 쓰는 다른 사용자의 웹 채팅이 잠금 대기 끝에 실패했다. migration 045가 합계용 커버링 인덱스(`idx_chat_usage_api_key_cost`)를 추가한다. / Key-cap sums over a large per-key usage history ran under the payer lock and made other users of the same pool time out; migration 045 adds a covering index.
 - **호출당 보유 상한 / Per-call hold:** 도메인 결제 호출이 카탈로그에 한도가 없는 모델(예: Claude)일 때 전체 컨텍스트를 선불 풀에서 잡던 것을, 요청이 텍스트 블록만 포함하면 직렬화된 요청 크기(+4096 +16×메시지·도구 수)로 줄인다. 이미지·파일·오디오·알 수 없는 블록은 그대로 전체 컨텍스트를 잡는다. / A domain-paid call on a model without a catalog bound now holds the serialized request size (plus framing allowance) when the request is text-only; anything provider-measured keeps the whole context.

@@ -221,6 +221,8 @@ def _public_skill(row: ChatSkill, *, include_private: bool = True) -> dict:
         "description": row.description,
         **({"instructions": decrypt_chat_content(row.instructions) if row.instructions else ""} if include_private else {}),
         "is_active": row.is_active,
+        "source_ref": row.source_ref,
+        "source_digest": row.source_digest,
         "created_at": _iso(row.created_at),
     }
 
@@ -434,6 +436,10 @@ def _apply_fields(kind: str, row, fields: dict) -> None:
             if len(text) > 20000:
                 raise ExtensionValidationError("스킬 지침이 너무 깁니다(최대 20000자)")
             row.instructions = encrypt_chat_content(text)
+        # Provenance is only ever supplied by the directory import service, never by SkillBody.
+        if fields.get("source_ref"):
+            row.source_ref = str(fields["source_ref"])[:300]
+            row.source_digest = str(fields.get("source_digest") or "")[:64] or None
     else:  # tool
         if "name" in fields and fields["name"]:
             name = str(fields["name"]).strip()

@@ -359,7 +359,7 @@ def test_metadata_serializers_do_not_decrypt_private_configuration(monkeypatch):
                             visibility="private", cloned_from_id=None,
                             clone_count=0, created_at=None, updated_at=None)
     skill = SimpleNamespace(id=1, scope="user", name="skill", description=None,
-                            instructions="ciphertext", is_active=True, created_at=None)
+                            instructions="ciphertext", is_active=True, created_at=None, source_ref=None, source_digest=None)
     binding = SimpleNamespace(id=_IDENTIFIER, kind="tool", plugin_id="plugin", export_key="tool", name="tool",
                               scope="user", owner_user_id="owner", owner_project_id="project",
                               encrypted_config="ciphertext", config_version=1, is_active=True)

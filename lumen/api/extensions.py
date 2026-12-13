@@ -24,6 +24,7 @@ from lumen.services import (
     mcp_registry_catalog,
     mcp_registry_model,
     mcp_settings,
+    skill_directory,
 )
 
 admin_router = APIRouter(dependencies=[Depends(require_admin)])
@@ -150,6 +151,19 @@ _EXC = (
     mcp_registry_model.McpRegistryError,
     mcp_registry_model.McpRegistryNotFound,
 )
+
+
+class SkillDirectoryImportBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    source: str = Field(min_length=3, max_length=201)
+    skill_id: str = Field(min_length=1, max_length=100)
+    content_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    is_active: bool = True
+
+
+def _directory_http(exc: skill_directory.SkillDirectoryError) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=exc.code)
 
 
 # ---------------------------------------------------------------------------
@@ -356,6 +370,18 @@ async def admin_delete_tool(item_id: int):
 async def admin_list_skills():
     try:
         return await es.list_global("skill")
+    except _EXC as exc:
+        raise _http(exc) from exc
+
+
+@admin_router.post("/admin/skills/directory/import", status_code=201)
+async def admin_skill_directory_import(body: SkillDirectoryImportBody):
+    try:
+        skill_directory.require_enabled()
+        created, _ = await _import_directory_skill(body, scope="global")
+        return created
+    except skill_directory.SkillDirectoryError as exc:
+        raise _directory_http(exc) from exc
     except _EXC as exc:
         raise _http(exc) from exc
 
@@ -655,6 +681,91 @@ async def user_update_skill(
         return await es.update(
             "skill", item_id, body.model_dump(exclude_unset=True), requester_user_id=uid, requester_project_id=pid
         )
+    except _EXC as exc:
+        raise _http(exc) from exc
+
+
+@user_router.get("/skills/directory/status")
+async def skill_directory_status(token_info: dict = Depends(require_scopes("native:extensions:read"))):
+    return {"enabled": skill_directory.enabled(), "sources": ["skills.sh", "github"] if skill_directory.enabled() else []}
+
+
+@user_router.get("/skills/directory/search")
+async def skill_directory_search(
+    q: str = Query(min_length=2, max_length=skill_directory.MAX_QUERY),
+    limit: int = Query(default=20, ge=1, le=50),
+    token_info: dict = Depends(require_scopes("native:extensions:read")),
+):
+    try:
+        return {"query": q.strip(), "items": await skill_directory.search(q, limit)}
+    except skill_directory.SkillDirectoryError as exc:
+        raise _directory_http(exc) from exc
+
+
+@user_router.get("/skills/directory/resolve")
+async def skill_directory_resolve(
+    input: str = Query(min_length=1, max_length=400),
+    token_info: dict = Depends(require_scopes("native:extensions:read")),
+):
+    try:
+        return await skill_directory.resolve(input)
+    except skill_directory.SkillDirectoryError as exc:
+        raise _directory_http(exc) from exc
+
+
+@user_router.get("/skills/directory/preview")
+async def skill_directory_preview(
+    source: str = Query(min_length=3, max_length=201),
+    skill_id: str = Query(min_length=1, max_length=100),
+    token_info: dict = Depends(require_scopes("native:extensions:read")),
+):
+    uid, pid = _owner(token_info)
+    try:
+        fetched = await skill_directory.fetch(source, skill_id)
+        existing = await _existing_directory_skill(uid, pid, fetched)
+        return skill_directory.preview_view(fetched, existing)
+    except skill_directory.SkillDirectoryError as exc:
+        raise _directory_http(exc) from exc
+    except _EXC as exc:
+        raise _http(exc) from exc
+
+
+async def _existing_directory_skill(uid: str, pid: str, fetched: dict) -> int | None:
+    ref = skill_directory.source_ref(fetched["source"], fetched["skill_id"])
+    try:
+        rows = await es.list_for_user("skill", user_id=uid, project_id=pid, include_private=False)
+    except es.ChatStorageUnavailable:
+        return None
+    return next((row["id"] for row in rows if row.get("scope") == "user" and row.get("source_ref") == ref), None)
+
+
+async def _import_directory_skill(body: SkillDirectoryImportBody, **owner) -> tuple[dict, dict]:
+    """Import exactly the content the user previewed: same digest or nothing."""
+    fetched = await skill_directory.fetch(body.source, body.skill_id)
+    if fetched["digest"] != body.content_digest:
+        fetched = await skill_directory.fetch(body.source, body.skill_id, fresh=True)
+        if fetched["digest"] != body.content_digest:
+            raise skill_directory.SkillDirectoryError("skill_changed", 409)
+    blockers = skill_directory.blockers_for(fetched["parsed"])
+    if blockers:
+        raise skill_directory.SkillDirectoryError(blockers[0], 400)
+    return await es.create("skill", skill_directory.skill_fields(fetched, is_active=body.is_active), **owner), fetched
+
+
+@user_router.post("/skills/directory/import", status_code=201)
+async def skill_directory_import(
+    body: SkillDirectoryImportBody, token_info: dict = Depends(require_scopes("native:extensions:write")),
+):
+    uid, pid = _owner(token_info)
+    try:
+        skill_directory.require_enabled()
+        fetched_for_dupe = await skill_directory.fetch(body.source, body.skill_id)
+        if await _existing_directory_skill(uid, pid, fetched_for_dupe) is not None:
+            raise skill_directory.SkillDirectoryError("already_imported", 409)
+        created, _ = await _import_directory_skill(body, scope="user", owner_user_id=uid, owner_project_id=pid)
+        return created
+    except skill_directory.SkillDirectoryError as exc:
+        raise _directory_http(exc) from exc
     except _EXC as exc:
         raise _http(exc) from exc
 
