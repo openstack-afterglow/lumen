@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.36 — 2026-12-14 (release candidate)
+
+- **연결되지 않은 실시간 세션 정리 / Never-connected realtime sessions expire:** 실시간 세션을 발급만 하고 WebSocket으로 연결하지 않으면 run이 `queued`로 영원히 남아, 해당 provider/model의 가격·설정 변경을 `ActiveRunConfigurationConflict`로 막았다(운영에 2026-11-18부터 남은 `gpt-live-transcribe` run 확인). worker가 1분마다 발급 후 15분 넘게 연결되지 않은 세션을 `run.canceled`(`realtime_session_not_connected`)로 닫는다. 연결 전에는 크레딧 hold가 없어 과금 영향은 없다.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.35 — 2026-12-13 (deployed to DMS Lab 14:28–14:35 UTC; receipt in docs/testing.md)
 
 - **gpt-4o-mini-tts 토큰 과금 / Token-billed gpt-4o-mini-tts:** OpenAI 음성 응답에는 사용량이 없어 토큰 과금 TTS가 막혀 있었다. `gpt-4o-mini-tts`는 `stream_format: "sse"`로 요청해 `speech.audio.done`의 토큰 사용량(텍스트 입력·오디오 출력)으로 정산한다. `tts-1`/`tts-1-hd`는 계속 글자 과금만 가능하다. / The SSE stream's `speech.audio.done` usage settles token-priced speech.
