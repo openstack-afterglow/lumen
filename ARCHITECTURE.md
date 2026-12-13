@@ -700,8 +700,8 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 {
   "schema_version": 1,
   "source_sha256": "346a936c794b25b9d8b529a2fa3c1c8f6d185af76e0c4c0f273aa2cb8b4ee473",
-  "reviewed_at": "2026-12-13T15:09:12Z",
-  "summary": "0.6.36: expire never-connected realtime sessions"
+  "reviewed_at": "2026-12-13T15:49:05Z",
+  "summary": "docs: 0.6.36 receipt"
 }
 ```
 <!-- architecture-review:end -->

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.6.36 — 2026-12-14 (release candidate)
+## 0.6.36 — 2026-12-13 (deployed to DMS Lab 15:38–15:45 UTC; receipt in docs/testing.md)
 
 - **연결되지 않은 실시간 세션 정리 / Never-connected realtime sessions expire:** 실시간 세션을 발급만 하고 WebSocket으로 연결하지 않으면 run이 `queued`로 영원히 남아, 해당 provider/model의 가격·설정 변경을 `ActiveRunConfigurationConflict`로 막았다(운영에 2026-11-18부터 남은 `gpt-live-transcribe` run 확인). worker가 1분마다 발급 후 15분 넘게 연결되지 않은 세션을 `run.canceled`(`realtime_session_not_connected`)로 닫는다. 연결 전에는 크레딧 hold가 없어 과금 영향은 없다.
 - **DB 영향 / Database impact:** 없음 / None.
