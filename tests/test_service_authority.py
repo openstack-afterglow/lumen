@@ -484,6 +484,7 @@ async def test_raw_group_system_grant_and_current_membership_are_both_required(m
                                    SimpleNamespace(id="admin", name="admin", domain_id=None)])
     assert await auth.resolve_project_authority("user", "project") == {
         "roles": [], "is_system_admin": True, "domain_id": "project-domain",
+        "gallery_domain_id": None, "keystone_user_name": None,
     }
     assert queries == [{"user": "user", "project": "project", "effective": True},
                        {"user": "user", "system": "all"}, {"group": "operators", "system": "all"}]

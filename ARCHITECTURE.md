@@ -699,8 +699,8 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "928d138266ee423d8554c0cb1cd9736a85467a111d7489a11b0987cd35757e34",
-  "reviewed_at": "2026-12-13T11:42:48Z",
+  "source_sha256": "e05202037ec0cdbf93f97ccd253a4cbbfd466a47e3266a012aea9cc7196aa3d6",
+  "reviewed_at": "2026-12-13T11:43:30Z",
   "summary": "0.6.33: image gallery sharing and chat generate_image tool"
 }
 ```
