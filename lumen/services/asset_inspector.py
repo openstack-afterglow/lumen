@@ -14,10 +14,35 @@ _MAX_AUDIO_DURATION_MS = 30 * 60 * 1000
 _MAX_VIDEO_DURATION_MS = 10 * 60 * 1000
 
 
+def _mpeg_audio_frame(path: Path) -> bool:
+    """A bare MPEG-1/2/2.5 Layer III stream (no ID3 tag), as OpenAI speech returns.
+
+    puremagic only recognises MP3 through an ID3 header, so check the first frame header and let mutagen parse the
+    whole stream before calling it audio/mpeg. ADTS AAC shares the sync word but has layer bits 00 and is excluded.
+    """
+    with path.open("rb") as source:
+        header = source.read(4)
+    if len(header) < 4 or header[0] != 0xFF or header[1] & 0xE0 != 0xE0:
+        return False
+    version, layer = (header[1] >> 3) & 0b11, (header[1] >> 1) & 0b11
+    bitrate, sample_rate = header[2] >> 4, (header[2] >> 2) & 0b11
+    if version == 0b01 or layer != 0b01 or bitrate in (0, 0b1111) or sample_rate == 0b11:
+        return False
+    from mutagen.mp3 import MP3
+
+    try:
+        info = MP3(path).info
+    except Exception:
+        return False
+    return info.length > 0
+
+
 def _mime(path: Path) -> str:
     import puremagic
 
     matches = puremagic.magic_file(str(path))
+    if not matches and _mpeg_audio_frame(path):
+        return "audio/mpeg"
     if not matches or not isinstance(getattr(matches[0], "mime_type", None), str):
         raise ValueError("unsupported file type")
     mime = matches[0].mime_type.lower()
