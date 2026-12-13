@@ -700,8 +700,8 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 {
   "schema_version": 1,
   "source_sha256": "fe3599110ccd92e2faa244a528f58a8a146ebfe4e69cf13f289962b1c8e829ef",
-  "reviewed_at": "2026-12-13T12:41:36Z",
-  "summary": "0.6.34: image tool maps invented sizes to offered variants"
+  "reviewed_at": "2026-12-13T13:38:39Z",
+  "summary": "docs: 0.6.31-0.6.34 rollout receipts"
 }
 ```
 <!-- architecture-review:end -->
