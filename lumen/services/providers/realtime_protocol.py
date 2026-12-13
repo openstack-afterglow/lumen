@@ -285,6 +285,14 @@ def _pcm(value: object) -> tuple[str, int]:
 
 
 def _object(value: str | bytes, limit: int = _MAX_FRAME_BYTES) -> dict[str, Any]:
+    # Gemini Live sends its JSON messages as binary WebSocket frames; both frame types carry UTF-8 JSON.
+    if isinstance(value, bytes):
+        if len(value) > limit:
+            raise RealtimeTransportError("realtime frame exceeds limit")
+        try:
+            value = value.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise RealtimeTransportError("invalid realtime JSON frame") from exc
     if not isinstance(value, str) or len(value.encode("utf-8")) > limit:
         raise RealtimeTransportError("realtime frame exceeds limit")
     try:
