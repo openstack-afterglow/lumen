@@ -679,3 +679,11 @@ async def test_reasoning_effort_is_configurable_only_where_published_and_reaches
                            ({"tools": [{"type": "function", "name": "lookup"}]}, "gpt-realtime-2")):
         with pytest.raises(realtime_transport.RealtimeTransportError):
             compat(session, model)
+
+
+@pytest.mark.parametrize("model", ["gemini-3.8-live", "gemini-4-live"])
+def test_current_gemini_live_models_are_reserved_conversation_routes(model):
+    route = {**_token_route(), **_route("gemini"), "api_model_name": model,
+             "input_price_per_token": Decimal("0.00000075"), "output_price_per_token": Decimal("0.0000045")}
+    assert realtime_transport.realtime_route_ready(route)
+    assert realtime_transport.realtime_kind(route) == "conversation"

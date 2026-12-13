@@ -57,6 +57,7 @@ _GEMINI_REALTIME_MODELS = frozenset({
     "gemini-2.5-flash-native-audio",
     "gemini-2.0-flash-live-001",
     "gemini-3.8-live",
+    "gemini-4-live",
 })
 _DEFAULT_MAX_DURATION_SECONDS = 300
 _MAX_DURATION_SECONDS = 900
