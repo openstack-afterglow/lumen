@@ -700,8 +700,8 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 {
   "schema_version": 1,
   "source_sha256": "384f1689cb533ddc743a9164d3c319c86d26df24d4b3c4b38ced9ad89964628c",
-  "reviewed_at": "2026-12-13T16:56:49Z",
-  "summary": "0.6.38: Perplexity Agent API routing"
+  "reviewed_at": "2026-12-13T17:38:26Z",
+  "summary": "docs: 0.6.37/0.6.38 receipts"
 }
 ```
 <!-- architecture-review:end -->
