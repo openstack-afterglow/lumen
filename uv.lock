@@ -1195,7 +1195,7 @@ wheels = [
 
 [[package]]
 name = "lumen"
-version = "0.6.36"
+version = "0.6.37"
 source = { editable = "." }
 
 [package.optional-dependencies]

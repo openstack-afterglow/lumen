@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.37 — 2026-12-14 (release candidate)
+
+- **카탈로그 2026-12-14.1 / Catalog:** OpenAI `gpt-6.3-astra`(현 플래그십; $8/$40, 캐시 읽기 $0.40, 272K 초과 장문맥 $16/$60) 추가. `gpt-5.6-sol`은 11월 30일 프로모션 종료로 $5/$30·캐시 $0.50(장문맥 $10/$45)로 갱신(직접·Perplexity 경유 모두). Anthropic `claude-opus-4-5-20251101`은 2026-11-23 deprecated(2027-01-22 종료). Perplexity 경유 `google/gemini-4-argon`·`gemini-4-carbon` 가격을 Perplexity 공시값 $4/$20·캐시 $0.20으로 정정.
+- **Gemini 4 Live:** 실시간 대화 direct transport에 `gemini-4-live`를 추가했다(기존 Gemini Live와 같은 토큰 과금, 운영자 `reservation_usd` 필요).
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.36 — 2026-12-13 (deployed to DMS Lab 15:38–15:45 UTC; receipt in docs/testing.md)
 
 - **연결되지 않은 실시간 세션 정리 / Never-connected realtime sessions expire:** 실시간 세션을 발급만 하고 WebSocket으로 연결하지 않으면 run이 `queued`로 영원히 남아, 해당 provider/model의 가격·설정 변경을 `ActiveRunConfigurationConflict`로 막았다(운영에 2026-11-18부터 남은 `gpt-live-transcribe` run 확인). worker가 1분마다 발급 후 15분 넘게 연결되지 않은 세션을 `run.canceled`(`realtime_session_not_connected`)로 닫는다. 연결 전에는 크레딧 hold가 없어 과금 영향은 없다.

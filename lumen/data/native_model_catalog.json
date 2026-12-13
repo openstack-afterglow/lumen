@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_version": "2026-12-13.1",
+  "catalog_version": "2026-12-14.1",
   "providers": {
     "openai": {
       "display_name": "OpenAI",
@@ -52,6 +52,52 @@
             "https://developers.openai.com/api/docs/guides/latest-model.md"
           ],
           "verified_at": "2026-11-18",
+          "notes": "Standard processing only. Long-context prices apply to the whole request above 272,000 input tokens. Tool calling requires Responses."
+        },
+        {
+          "id": "gpt-6.3-astra",
+          "aliases": [],
+          "kind": "text",
+          "reasoning_options": [{"type": "effort", "values": ["low", "medium", "high", "xhigh", "max"]}],
+          "display_name": "GPT-6.3 Astra",
+          "status": "active",
+          "context_window": 1050000,
+          "max_input_tokens": 922000,
+          "max_output_tokens": 128000,
+          "input_modalities": ["text", "image", "audio"],
+          "output_modalities": ["text"],
+          "capabilities": {
+            "vision": true,
+            "tool_call": true,
+            "reasoning": true,
+            "prompt_caching": true,
+            "structured_output": true,
+            "web_search": true
+          },
+          "token_pricing": {
+            "input": "8.00",
+            "output": "40.00",
+            "cache_read": "0.40",
+            "cache_write": "10.00",
+            "cache_write_long": "20.00",
+            "cache_write_ttl": "30m",
+            "cache_write_long_ttl": "12h",
+            "long_context": {
+              "threshold_tokens": 272000,
+              "input": "16.00",
+              "output": "60.00",
+              "cache_read": "0.80",
+              "cache_write": "20.00",
+              "cache_write_long": "40.00"
+            }
+          },
+          "media_pricing": null,
+          "source_urls": [
+            "https://developers.openai.com/api/docs/pricing",
+            "https://developers.openai.com/api/docs/models/gpt-6.3-astra.md",
+            "https://developers.openai.com/api/docs/guides/latest-model.md"
+          ],
+          "verified_at": "2026-12-14",
           "notes": "Standard processing only. Long-context prices apply to the whole request above 272,000 input tokens. Tool calling requires Responses."
         },
         {
@@ -388,18 +434,18 @@
             "decisions": false
           },
           "token_pricing": {
-            "input": "4.00",
-            "output": "20.00",
-            "cache_read": "0.40",
-            "cache_write": "5.00",
-            "cache_write_long": "10.00",
+            "input": "5.00",
+            "output": "30.00",
+            "cache_read": "0.50",
+            "cache_write": "6.25",
+            "cache_write_long": "12.50",
             "long_context": {
               "threshold_tokens": 272000,
-              "input": "8.00",
-              "output": "30.00",
-              "cache_read": "0.80",
-              "cache_write": "10.00",
-              "cache_write_long": "20.00"
+              "input": "10.00",
+              "output": "45.00",
+              "cache_read": "1.00",
+              "cache_write": "12.50",
+              "cache_write_long": "25.00"
             },
             "cache_write_ttl": "30m",
             "cache_write_long_ttl": "12h"
@@ -410,8 +456,8 @@
             "https://developers.openai.com/api/docs/pricing",
             "https://developers.openai.com/api/docs/models/gpt-5.6-sol.md"
           ],
-          "verified_at": "2026-11-17",
-          "notes": "Promotional Standard pricing through November 30, 2026; re-verify before expiry. Published maximum input tokens: 922,000. PDF input is supported through the documented Chat/Responses file-input path for this vision model; endpoint-specific limits apply. Reasoning options API parameter: reasoning.effort (Responses) / reasoning_effort (Chat Completions where that endpoint is supported)."
+          "verified_at": "2026-12-14",
+          "notes": "Standard pricing since the November 30, 2026 end of the promotional rate. Published maximum input tokens: 922,000. PDF input is supported through the documented Chat/Responses file-input path for this vision model; endpoint-specific limits apply. Reasoning options API parameter: reasoning.effort (Responses) / reasoning_effort (Chat Completions where that endpoint is supported)."
         },
         {
           "id": "gpt-5.6-terra",
@@ -3431,7 +3477,7 @@
           "kind": "text",
           "reasoning_options": [{"type": "effort", "values": ["low", "medium", "high"]}, {"type": "toggle"}, {"type": "budget_tokens", "min": 1024}],
           "display_name": "Claude Opus 4.5",
-          "status": "active",
+          "status": "deprecated",
           "context_window": 200000,
           "max_output_tokens": 64000,
           "input_modalities": [
@@ -3472,8 +3518,8 @@
             "https://platform.claude.com/docs/en/models/opus-4-5/overview.md",
             "https://platform.claude.com/docs/en/about-claude/model-deprecations.md"
           ],
-          "verified_at": "2026-11-17",
-          "notes": "Extended thinking is enabled with thinking.type=\"enabled\" and thinking.budget_tokens >=1024, normally <max_tokens; disabling uses thinking.type=\"disabled\". No fixed budget maximum independent of max_tokens is published. Adaptive thinking is rejected for this 4.5 model. Reasoning options API parameter: output_config.effort; thinking.type (enabled / disabled) and thinking.budget_tokens."
+          "verified_at": "2026-12-14",
+          "notes": "Deprecated November 23, 2026; retires January 22, 2027 (replacement claude-opus-5-5). Extended thinking is enabled with thinking.type=\"enabled\" and thinking.budget_tokens >=1024, normally <max_tokens; disabling uses thinking.type=\"disabled\". No fixed budget maximum independent of max_tokens is published. Adaptive thinking is rejected for this 4.5 model. Reasoning options API parameter: output_config.effort; thinking.type (enabled / disabled) and thinking.budget_tokens."
         },
         {
           "id": "claude-sonnet-5-5",
@@ -5645,14 +5691,14 @@
             "structured_output": true
           },
           "token_pricing": {
-            "input": "4.00",
-            "output": "20.00",
-            "cache_read": "0.400",
+            "input": "5.00",
+            "output": "30.00",
+            "cache_read": "0.500",
             "long_context": {
               "threshold_tokens": 272000,
-              "input": "8.00",
-              "output": "30.00",
-              "cache_read": "0.800"
+              "input": "10.00",
+              "output": "45.00",
+              "cache_read": "1.000"
             }
           },
           "media_pricing": null,
@@ -5662,7 +5708,7 @@
             "https://docs.perplexity.ai/docs/agent-api/models.md",
             "https://docs.perplexity.ai/docs/getting-started/pricing.md"
           ],
-          "verified_at": "2026-11-17",
+          "verified_at": "2026-12-14",
           "notes": "Agent API model. Rates are Perplexity-published, not direct-provider tariff inference. Tool fees are separate and not expressible in media_pricing: web_search $0.0025/call (fast $0.001), image_search $0.0025/success, fetch_url $0.0005/call, people_search/finance_search $0.005/call, sandbox $0.03/session plus $0.0025/SDK search query. Optional flex costs 0.5x token rates; priority costs 2x. Catalog records default processing only."
         },
         {
@@ -5771,16 +5817,16 @@
           "output_modalities": null,
           "capabilities": {},
           "token_pricing": {
-            "input": "2.00",
-            "output": "10.00",
-            "cache_read": "0.10"
+            "input": "4.00",
+            "output": "20.00",
+            "cache_read": "0.20"
           },
           "media_pricing": null,
           "source_urls": [
             "https://docs.perplexity.ai/docs/agent-api/models.md",
             "https://docs.perplexity.ai/docs/getting-started/pricing.md"
           ],
-          "verified_at": "2026-11-17",
+          "verified_at": "2026-12-14",
           "notes": "Agent API model. Rates are Perplexity-published, not direct-provider tariff inference. Tool fees are separate and not expressible in media_pricing: web_search $0.0025/call (fast $0.001), image_search $0.0025/success, fetch_url $0.0005/call, people_search/finance_search $0.005/call, sandbox $0.03/session plus $0.0025/SDK search query. Introductory rates through November 30, 2026."
         },
         {
@@ -5796,16 +5842,16 @@
           "output_modalities": null,
           "capabilities": {},
           "token_pricing": {
-            "input": "2.00",
-            "output": "10.00",
-            "cache_read": "0.10"
+            "input": "4.00",
+            "output": "20.00",
+            "cache_read": "0.20"
           },
           "media_pricing": null,
           "source_urls": [
             "https://docs.perplexity.ai/docs/agent-api/models.md",
             "https://docs.perplexity.ai/docs/getting-started/pricing.md"
           ],
-          "verified_at": "2026-11-17",
+          "verified_at": "2026-12-14",
           "notes": "Agent API model. Rates are Perplexity-published, not direct-provider tariff inference. Tool fees are separate and not expressible in media_pricing: web_search $0.0025/call (fast $0.001), image_search $0.0025/success, fetch_url $0.0005/call, people_search/finance_search $0.005/call, sandbox $0.03/session plus $0.0025/SDK search query. Introductory rates through November 30, 2026."
         },
         {
