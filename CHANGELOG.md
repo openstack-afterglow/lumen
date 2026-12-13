@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-## 0.6.33 — 2026-12-13 (release candidate)
+## 0.6.34 — 2026-12-13 (release candidate)
+
+- **채팅 이미지 도구 수정 / Chat image tool fix:** 모델이 지원하지 않는 크기(예: 256x256)를 요청하면 `generate_image`가 `image_tool_invalid_request`로 실패했다. 이제 방향(정사각·가로·세로)과 품질을 유지한 가장 가까운 지원 크기로 맞추고, 도구 설명에 지원 크기와 품질 값을 적는다. / Invented sizes are mapped to the closest offered variant instead of failing.
+- **DB 영향 / Database impact:** 없음 / None.
+
+## 0.6.33 — 2026-12-13 (deployed to DMS Lab 12:22–12:29 UTC)
 
 - **이미지 갤러리 / Image gallery:** 완료된 이미지 실행을 소유자가 조직(Keystone 도메인)에 공유할 수 있다(`PUT /v1/chat/images/runs/{run_id}/share`, 생성 요청의 `share`). `GET /v1/chat/images/gallery?view=shared|mine`은 프롬프트·옵션·모델·토큰·비용을 함께 돌려주고, 이미지 바이트는 `GET /v1/chat/images/gallery/{run_id}/assets/{asset_id}`로 같은 규칙에서만 내려준다. 개인(Personal)·계정 도메인 이미지는 공유되지 않으며 기존 이미지는 모두 비공개로 남는다. / Owners can share completed image runs with their organization; gallery listing with prompt, options, model, tokens and cost; scoped asset streaming.
 - **채팅 이미지 생성 도구 / Chat image tool:** 일반 채팅에서 모델이 `generate_image` 도구로 실제 이미지 실행을 만들고 결과 이미지를 대화에 보여 준다. 같은 이미지 승인·가격·크레딧 경로를 쓴다. / Ordinary chat can call `generate_image`, which runs a normal image run and shows the images in the turn.

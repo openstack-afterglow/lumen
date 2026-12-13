@@ -35,8 +35,9 @@ _DEFINITION = ToolDefinition(
         "type": "object",
         "properties": {
             "prompt": {"type": "string", "minLength": 1, "maxLength": 32_000},
-            "size": {"type": "string", "minLength": 1, "maxLength": 32},
-            "quality": {"type": "string", "minLength": 1, "maxLength": 32},
+            "size": {"type": "string", "minLength": 1, "maxLength": 32,
+                     "description": "WIDTHxHEIGHT such as 1024x1024 (square), 1536x1024 (landscape), 1024x1536 (portrait), or auto. Unsupported sizes are mapped to the closest offered size."},
+            "quality": {"type": "string", "enum": ["auto", "low", "medium", "high"]},
             "n": {"type": "integer", "minimum": 1, "maximum": 4},
         },
         "required": ["prompt"],
@@ -67,6 +68,43 @@ def binding() -> ToolBinding:
     return ToolBinding(definition=_DEFINITION, execute=_execute)
 
 
+def _aspect(size: str) -> float | None:
+    try:
+        width, height = (int(value) for value in size.lower().split("x", 1))
+    except ValueError:
+        return None
+    return width / height if width > 0 and height > 0 else None
+
+
+def _closest_variant(route: dict, arguments: dict) -> tuple[str, str] | None:
+    """The offered size/quality nearest to what the model asked for.
+
+    Models freely invent sizes such as 256x256; the tool keeps the requested orientation and quality when it can
+    instead of failing the whole call.
+    """
+    wanted_aspect = _aspect(arguments.get("size", "")) or 1.0
+    wanted_quality = arguments.get("quality")
+    candidates = []
+    for variant in image_transport.available_image_variants(route):
+        width_height, level = variant.rsplit(":", 1)
+        try:
+            image_transport.validate_image_request(route, size=width_height, quality=level,
+                n=arguments.get("n", 1), edit=False, prompt=arguments["prompt"])
+        except ProviderValidationError:
+            continue
+        aspect = _aspect(width_height)
+        candidates.append((
+            0 if level == wanted_quality else 1,
+            abs((aspect or 1.0) - wanted_aspect) if aspect else 0.5,
+            0 if width_height == "auto" else 1,
+            width_height, level,
+        ))
+    if not candidates:
+        return None
+    best = min(candidates)
+    return best[3], best[4]
+
+
 async def _model_request(arguments: dict) -> dict:
     configured = get_settings().chat_default_image_model_id
     model_ids = (configured,) if configured is not None else (
@@ -81,20 +119,10 @@ async def _model_request(arguments: dict) -> dict:
             image_transport.validate_image_request(route, size=size, quality=quality, n=arguments.get("n", 1),
                                                    edit=False, prompt=arguments["prompt"])
         except ProviderValidationError:
-            # Unit-priced models may not offer automatic size or quality.
-            for variant in image_transport.available_image_variants(route):
-                width_height, level = variant.rsplit(":", 1)
-                if ("size" in arguments and size != width_height) or ("quality" in arguments and quality != level):
-                    continue
-                try:
-                    image_transport.validate_image_request(route, size=width_height, quality=level,
-                        n=arguments.get("n", 1), edit=False, prompt=arguments["prompt"])
-                except ProviderValidationError:
-                    continue
-                size, quality = width_height, level
-                break
-            else:
+            chosen = _closest_variant(route, arguments)
+            if chosen is None:
                 continue
+            size, quality = chosen
         return {**arguments, "model_row_id": model_id, "size": size, "quality": quality}
     raise DurableRunInputError("no image generation model can serve this request")
 
