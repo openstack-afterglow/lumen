@@ -5,6 +5,7 @@
 ## 0.6.38 — 2026-12-14 (release candidate)
 
 - **Gemini Live 실시간 대화 수정 / Gemini Live relay fix:** Gemini Live는 JSON 메시지를 binary WebSocket frame으로 보낸다. Lumen은 text frame만 받아 첫 서버 메시지(`setupComplete`)에서 "realtime frame exceeds limit"로 세션을 끊었다(`gemini-3.8-live`, `gemini-4-live` 모두 운영 키로 재현). 이제 UTF-8 binary frame도 같은 크기 제한으로 받는다.
+- **Perplexity 채팅 복구 / Perplexity chat restored:** Perplexity Chat Completions는 이제 접두사 없는 구형 Sonar ID(`sonar`, `sonar-pro`)만 받고 `perplexity/glm-5.3` 같은 namespaced ID는 "Invalid model"로 거부한다. Bifrost가 `perplexity/...` 모델을 Chat Completions로 보내 운영의 Perplexity 모델(`sonar`, `glm-5.3`, `glm-5.3-flash`, `kimi-k3`)이 모두 `provider_result_unknown`으로 실패했다. 이제 namespaced ID는 모두 Agent API(`/v1/responses`)로 변환해 보낸다.
 - **DB 영향 / Database impact:** 없음 / None.
 
 ## 0.6.37 — 2026-12-14 (release candidate)

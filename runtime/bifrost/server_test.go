@@ -477,3 +477,29 @@ func TestProviderRoutesAndNoCredentialLoggingSurface(t *testing.T) {
 		}
 	}
 }
+
+func TestPerplexityNamespacedModelsUseAgentResponses(t *testing.T) {
+	for model, want := range map[string]string{
+		"perplexity/glm-5.3": "https://api.perplexity.ai/v1/responses",
+		"perplexity/sonar":   "https://api.perplexity.ai/v1/responses",
+		"openai/gpt-6.2-sol": "https://api.perplexity.ai/v1/responses",
+		"sonar":              "https://api.perplexity.ai/chat/completions",
+	} {
+		body := json.RawMessage(`{"model":"` + model + `","messages":[{"role":"user","content":"hello"}],"max_tokens":10}`)
+		plan, err := prepare(context.Background(), Envelope{Provider: "perplexity", Protocol: "chat", APIKey: "secret-value", Body: body})
+		if err != nil {
+			t.Fatalf("%s: %v", model, err)
+		}
+		plan.close()
+		if plan.target != want {
+			t.Fatalf("%s routed to %s, want %s", model, plan.target, want)
+		}
+		var sent struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(plan.body, &sent)
+		if want == "https://api.perplexity.ai/v1/responses" && sent.Model != model {
+			t.Fatalf("%s sent as model %q", model, sent.Model)
+		}
+	}
+}
