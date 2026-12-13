@@ -284,7 +284,7 @@ def _token_route(*, provider="openai", kind="stt", envelope="0.1"):
 
 
 @pytest.mark.parametrize("kind,provider,model", [
-    ("tts", "openai", "tts-1"), ("tts", "openai", "gpt-4o-mini-tts"), ("stt", "openai", "whisper-1"),
+    ("tts", "openai", "tts-1"), ("tts", "openai", "tts-1-hd"), ("stt", "openai", "whisper-1"),
     ("stt", "openai", "gpt-transcribe"),
 ])
 @pytest.mark.asyncio
@@ -628,3 +628,61 @@ async def test_transcription_capability_advertises_timing_only_for_executable_wh
     route.update(api_model_name="whisper-1", capabilities={"feature_gates": {"audio_input": {"available": False}}})
     gated = await conversations.get_chat_capabilities(model_id=21, model_kind="stt", token_info={})
     assert gated["available_timestamp_granularities"] == []
+
+
+@pytest.mark.parametrize("model,kind", [
+    ("gemini-3.8-flash-lite-tts", "tts"),
+    ("gemini-transcribe-1", "stt"),
+    ("gemini-3.5-transcribe", "stt"),
+])
+def test_current_gemini_audio_models_are_directly_executable(model, kind):
+    assert audio_transport.audio_route_ready({**_token_route(provider="gemini", kind=kind), "api_model_name": model})
+
+
+_TOKEN_TTS = {"billing_basis": "tokens", "reservation_usd": "0.05", "token_rates": {"audio": {"output_per_million": "12"}}}
+
+
+def _speech_sse(chunks, usage):
+    events = [{"type": "speech.audio.delta", "audio": base64.b64encode(chunk).decode()} for chunk in chunks]
+    if usage is not None:
+        events.append({"type": "speech.audio.done", "usage": usage})
+    return "".join(f"data: {json.dumps(event)}\n\n" for event in events) + "data: [DONE]\n\n"
+
+
+def test_openai_token_priced_speech_needs_a_model_that_reports_usage():
+    assert audio_transport.audio_route_ready(
+        {**_route(model="gpt-4o-mini-tts", kind="tts", pricing=_TOKEN_TTS), "input_price_per_token": "0.0000006"})
+    assert not audio_transport.audio_route_ready(_route(model="tts-1", kind="tts", pricing=_TOKEN_TTS))
+
+
+@pytest.mark.asyncio
+async def test_openai_token_priced_speech_streams_audio_and_records_text_in_audio_out(monkeypatch):
+    requests = []
+    frames = [_wav()[:40], _wav()[40:]]
+
+    def handle(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, headers={"content-type": "text/event-stream"},
+            text=_speech_sse(frames, {"input_tokens": 11, "output_tokens": 110, "total_tokens": 121}))
+
+    _mock(monkeypatch, handle)
+    route = {**_route(model="gpt-4o-mini-tts", kind="tts", pricing=_TOKEN_TTS), "input_price_per_token": "0.0000006"}
+    result = await audio_transport.generate_speech(route, text="hello", voice="alloy", format="wav")
+    assert requests[0]["stream_format"] == "sse"
+    assert result.data == b"".join(frames) and result.mime_type == "audio/wav"
+    assert result.usage.input_tokens == 11 and result.usage.output_tokens == 110
+    assert result.usage.reported("audio", "output") and result.usage.modality_tokens["audio"].output_tokens == 110
+    assert result.usage.text_residual().output_tokens == 0 and result.usage.text_residual().input_tokens == 11
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("body", [
+    _speech_sse([b"RIFF"], None),
+    _speech_sse([b"RIFF"], {"input_tokens": 1, "output_tokens": 2, "total_tokens": 9}),
+    "data: {\"type\": \"error\"}\n\n",
+])
+async def test_openai_speech_stream_without_valid_usage_is_rejected(monkeypatch, body):
+    _mock(monkeypatch, lambda request: httpx.Response(200, text=body))
+    route = {**_route(model="gpt-4o-mini-tts", kind="tts", pricing=_TOKEN_TTS), "input_price_per_token": "0.0000006"}
+    with pytest.raises(audio_transport.AudioTransportError):
+        await audio_transport.generate_speech(route, text="hello", voice="alloy", format="wav")

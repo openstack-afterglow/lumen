@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 0.6.35 — 2026-12-13 (release candidate)
+
+- **gpt-4o-mini-tts 토큰 과금 / Token-billed gpt-4o-mini-tts:** OpenAI 음성 응답에는 사용량이 없어 토큰 과금 TTS가 막혀 있었다. `gpt-4o-mini-tts`는 `stream_format: "sse"`로 요청해 `speech.audio.done`의 토큰 사용량(텍스트 입력·오디오 출력)으로 정산한다. `tts-1`/`tts-1-hd`는 계속 글자 과금만 가능하다. / The SSE stream's `speech.audio.done` usage settles token-priced speech.
+- **최신 Gemini 음성 모델 / Current Gemini audio models:** direct transport에 `gemini-3.8-flash-lite-tts`, `gemini-transcribe-1`, `gemini-3.5-transcribe`를 추가했다(운영 키로 Interactions API 왕복 확인).
+- **카탈로그 2026-12-13.1 / Catalog:** `gemini-transcribe-1`(오디오 입력 $1.25/1M, 텍스트 출력 $7.50/1M) 추가, `gemini-3.5-transcribe`는 이전 세대로 표시, OpenAI `tts-1`/`tts-1-hd`/`gpt-4o-mini-tts`(2027-01-06 종료)와 `whisper-1`(2027-02-26 종료) 종료일 기록. Gemini 3.8 TTS 가격은 2027-01-01부터 두 배다.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.34 — 2026-12-13 (published 13:01 UTC; deployed to DMS Lab 13:10–13:17 UTC; receipt in docs/testing.md)
 
 - **채팅 이미지 도구 수정 / Chat image tool fix:** 모델이 지원하지 않는 크기(예: 256x256)를 요청하면 `generate_image`가 `image_tool_invalid_request`로 실패했다. 이제 방향(정사각·가로·세로)과 품질을 유지한 가장 가까운 지원 크기로 맞추고, 도구 설명에 지원 크기와 품질 값을 적는다. / Invented sizes are mapped to the closest offered variant instead of failing.

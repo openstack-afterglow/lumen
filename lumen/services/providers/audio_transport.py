@@ -41,6 +41,8 @@ _MAX_SEGMENT_TEXT_CHARS = 65536
 # Durable STT sources are at most 30 minutes; provider timing beyond that is invalid.
 _MAX_SEGMENT_SECONDS = 30 * 60
 _MAX_INLINE_JSON_BYTES = (_MAX_OUTPUT_BYTES * 4 // 3) + 65536
+# SSE frames add a small JSON envelope to every base64 audio chunk.
+_MAX_SPEECH_SSE_BYTES = _MAX_INLINE_JSON_BYTES + (1 << 20)
 _TIMEOUT = httpx.Timeout(120.0, connect=10.0, read=120.0, write=30.0, pool=10.0)
 _OPENAI_STT_MODELS = frozenset({"whisper-1", "gpt-transcribe", "gpt-4o-transcribe", "gpt-4o-mini-transcribe"})
 # These file-transcription models report ``usage: {"type": "duration"}`` only, never tokens (live-verified
@@ -51,8 +53,15 @@ _OPENAI_DURATION_ONLY_STT_MODELS = frozenset({"whisper-1", "gpt-transcribe"})
 _OPENAI_TIMED_STT_MODELS = frozenset({"whisper-1"})
 _TIMESTAMP_GRANULARITIES = ("segment",)
 _OPENAI_TTS_MODELS = frozenset({"tts-1", "tts-1-hd", "gpt-4o-mini-tts"})
-_GEMINI_STT_MODELS = frozenset({"gemini-2.5-flash", "gemini-2.5-pro", "gemini-3-flash-preview"})
-_GEMINI_TTS_MODELS = frozenset({"gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts", "gemini-3.8-flash-tts"})
+# Only these speech models accept ``stream_format: "sse"``, whose ``speech.audio.done`` event carries token usage
+# (live-verified 2026-12-13); the plain audio response of every OpenAI speech model has no usage at all.
+_OPENAI_SSE_TTS_MODELS = frozenset({"gpt-4o-mini-tts"})
+_GEMINI_STT_MODELS = frozenset({
+    "gemini-2.5-flash", "gemini-2.5-pro", "gemini-3-flash-preview", "gemini-3.5-transcribe", "gemini-transcribe-1",
+})
+_GEMINI_TTS_MODELS = frozenset({
+    "gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts", "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts",
+})
 _OPENAI_VOICES = frozenset({
     "alloy", "ash", "ballad", "coral", "echo", "fable", "onyx", "nova",
     "sage", "shimmer", "verse", "marin", "cedar",
@@ -161,7 +170,8 @@ def validate_audio_request(route: dict, *, kind: str, format: str | None = None,
     pricing = route.get("media_pricing")
     basis = media_billing_basis(kind, pricing)
     if basis == "tokens":
-        if provider == "openai" and (kind == "tts" or model in _OPENAI_DURATION_ONLY_STT_MODELS):
+        if provider == "openai" and (model not in _OPENAI_SSE_TTS_MODELS if kind == "tts"
+                                     else model in _OPENAI_DURATION_ONLY_STT_MODELS):
             raise ProviderValidationError("audio provider cannot report token usage for this model")
         envelope = media_reservation_usd(pricing)
         if envelope is None or not envelope.is_finite() or envelope <= 0:
@@ -385,6 +395,52 @@ def _gemini_output(result: dict, content_type: str) -> dict:
     return contents[0]
 
 
+def _openai_speech_events(body: bytes) -> tuple[bytes, UsageBreakdown]:
+    """Join ``speech.audio.delta`` chunks; the single ``speech.audio.done`` event carries the token usage.
+
+    Speech input is text and output is audio, so the reported totals are recorded as exactly that split.
+    """
+    try:
+        lines = body.decode("utf-8").splitlines()
+    except UnicodeError as exc:
+        raise AudioTransportError("audio provider returned an invalid event stream") from exc
+    audio, usage = bytearray(), None
+    for line in lines:
+        if not line.startswith("data:"):
+            continue
+        payload = line[5:].strip()
+        if payload == "[DONE]":
+            continue
+        try:
+            event = json.loads(payload)
+        except ValueError as exc:
+            raise AudioTransportError("audio provider returned an invalid event stream") from exc
+        kind = event.get("type") if isinstance(event, dict) else None
+        if kind == "speech.audio.delta":
+            if usage is not None or not isinstance(event.get("audio"), str):
+                raise AudioTransportError("audio provider returned an invalid event stream")
+            try:
+                audio.extend(base64.b64decode(event["audio"], validate=True))
+            except (binascii.Error, ValueError) as exc:
+                raise AudioTransportError("audio provider returned invalid inline audio") from exc
+            if len(audio) > _MAX_OUTPUT_BYTES:
+                raise AudioTransportError("audio provider returned invalid or oversized audio")
+        elif kind == "speech.audio.done" and usage is None and isinstance(event.get("usage"), dict):
+            reported = event["usage"]
+            usage = UsageBreakdown.from_openai_media({
+                **reported,
+                "input_tokens_details": {"text_tokens": reported.get("input_tokens"), "audio_tokens": 0},
+                "output_tokens_details": {"text_tokens": 0, "audio_tokens": reported.get("output_tokens")},
+            })
+            if usage is None:
+                raise AudioTransportError("audio provider returned invalid speech usage")
+        else:
+            raise AudioTransportError("audio provider returned an unexpected speech event")
+    if usage is None:
+        raise AudioTransportError("audio provider did not report speech usage")
+    return bytes(audio), usage
+
+
 async def generate_speech(route: dict, *, text: str, voice: str, format: str = "mp3") -> SpeechResult:
     """Generate one bounded, signature-validated speech result on a priced route."""
     validate_audio_request(route, kind="tts", format=format)
@@ -396,6 +452,16 @@ async def generate_speech(route: dict, *, text: str, voice: str, format: str = "
     from .credentials import resolve_route_api_key
 
     api_key = await resolve_route_api_key(route)
+    if provider == "openai" and media_billing_basis("tts", route.get("media_pricing")) == "tokens":
+        result = await _post(
+            "https://api.openai.com/v1/audio/speech",
+            relay_ref=route.get("provider_auth"), relay_model=model, relay_operation="tts",
+            headers={"Authorization": f"Bearer {api_key}"}, max_bytes=_MAX_SPEECH_SSE_BYTES,
+            json_body={"model": model, "input": text, "voice": voice, "response_format": format, "stream_format": "sse"},
+        )
+        data, usage = _openai_speech_events(result)
+        data, mime = _output_audio(data, format)
+        return SpeechResult(data, mime, usage)
     if provider == "openai":
         result = await _post(
             "https://api.openai.com/v1/audio/speech",

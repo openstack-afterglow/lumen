@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_version": "2026-12-09.1",
+  "catalog_version": "2026-12-13.1",
   "providers": {
     "openai": {
       "display_name": "OpenAI",
@@ -2519,8 +2519,8 @@
             "https://developers.openai.com/api/docs/pricing",
             "https://developers.openai.com/api/docs/models/gpt-4o-mini-tts.md"
           ],
-          "verified_at": "2026-11-17",
-          "notes": "Published USD per 1M tokens by modality: Audio: {\"output\": \"12.00\"}; Text: {\"input\": \"0.60\"}. Token-basis media requires a positive reservation_usd not published by provider; media_pricing remains null."
+          "verified_at": "2026-12-13",
+          "notes": "Published USD per 1M tokens by modality: Audio: {\"output\": \"12.00\"}; Text: {\"input\": \"0.60\"}. Token-basis media requires a positive reservation_usd not published by provider; media_pricing remains null. Retires January 6, 2027; OpenAI names gpt-realtime-2.1-mini (Realtime API) as the replacement and lists no non-deprecated speech-endpoint TTS model."
         },
         {
           "id": "tts-1",
@@ -2549,8 +2549,8 @@
             "https://developers.openai.com/api/docs/pricing",
             "https://developers.openai.com/api/docs/models/tts-1.md"
           ],
-          "verified_at": "2026-11-17",
-          "notes": null
+          "verified_at": "2026-12-13",
+          "notes": "Retires January 6, 2027; OpenAI names gpt-realtime-2.1-mini as the replacement."
         },
         {
           "id": "tts-1-hd",
@@ -2579,8 +2579,8 @@
             "https://developers.openai.com/api/docs/pricing",
             "https://developers.openai.com/api/docs/models/tts-1-hd.md"
           ],
-          "verified_at": "2026-11-17",
-          "notes": null
+          "verified_at": "2026-12-13",
+          "notes": "Retires January 6, 2027; OpenAI names gpt-realtime-2.1-mini as the replacement."
         },
         {
           "id": "gpt-live-1.1",
@@ -2757,7 +2757,7 @@
             "https://developers.openai.com/api/docs/pricing",
             "https://developers.openai.com/api/docs/models/gpt-transcribe.md"
           ],
-          "verified_at": "2026-11-17",
+          "verified_at": "2026-12-13",
           "notes": null
         },
         {
@@ -2787,8 +2787,8 @@
             "https://developers.openai.com/api/docs/pricing",
             "https://developers.openai.com/api/docs/models/whisper-1.md"
           ],
-          "verified_at": "2026-11-17",
-          "notes": null
+          "verified_at": "2026-12-13",
+          "notes": "Retires February 26, 2027; OpenAI names gpt-transcribe or gpt-live-transcribe as the replacement."
         },
         {
           "id": "gpt-4o-transcribe",
@@ -4813,7 +4813,7 @@
             "https://aistudio.google.com/docs/pricing",
             "https://aistudio.google.com/docs/models/gemini-3.8-flash-tts"
           ],
-          "verified_at": "2026-11-17",
+          "verified_at": "2026-12-13",
           "notes": "Audio output $9.00/1M tokens. No published reservation_usd; media_pricing remains null. Per-duration equivalents are not independent duration tariffs. Introductory prices through December 31, 2026; January 1, 2027 input/output rates double."
         },
         {
@@ -4846,7 +4846,7 @@
             "https://aistudio.google.com/docs/pricing",
             "https://aistudio.google.com/docs/models/gemini-3.8-flash-lite-tts"
           ],
-          "verified_at": "2026-11-17",
+          "verified_at": "2026-12-13",
           "notes": "Audio output $6.00/1M tokens. No published reservation_usd; media_pricing remains null. Per-duration equivalents are not independent duration tariffs. Introductory prices through December 31, 2026; January 1, 2027 input/output rates double."
         },
         {
@@ -5237,6 +5237,37 @@
           "notes": "Output is embedding vectors, not generated text."
         },
         {
+          "id": "gemini-transcribe-1",
+          "aliases": [],
+          "kind": "stt",
+          "display_name": "Gemini Transcribe 1",
+          "status": "active",
+          "context_window": 1048576,
+          "max_output_tokens": 262144,
+          "input_modalities": [
+            "audio"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "capabilities": {
+            "vision": false,
+            "tool_call": false,
+            "reasoning": false,
+            "prompt_caching": false
+          },
+          "token_pricing": {
+            "output": "7.50"
+          },
+          "media_pricing": null,
+          "source_urls": [
+            "https://aistudio.google.com/docs/pricing",
+            "https://aistudio.google.com/docs/models/gemini-transcribe-1"
+          ],
+          "verified_at": "2026-12-13",
+          "notes": "Audio input $1.25/1M tokens; text output $7.50/1M tokens. Audio up to 8 hours per request (15 minutes with speaker diarization). Published per-minute prices are estimates. No published reservation_usd; media_pricing remains null."
+        },
+        {
           "id": "gemini-3.5-transcribe",
           "aliases": [],
           "kind": "stt",
@@ -5264,8 +5295,8 @@
             "https://aistudio.google.com/docs/pricing",
             "https://aistudio.google.com/docs/models/gemini-3.5-transcribe"
           ],
-          "verified_at": "2026-11-17",
-          "notes": "Audio input $2.00/1M tokens; text output $12.00/1M tokens. Published per-minute prices are estimates. No published reservation_usd; media_pricing remains null."
+          "verified_at": "2026-12-13",
+          "notes": "Previous generation; Google recommends gemini-transcribe-1. Audio input $2.00/1M tokens; text output $12.00/1M tokens. Published per-minute prices are estimates. No published reservation_usd; media_pricing remains null."
         },
         {
           "id": "gemini-3.5-transcribe-live",
