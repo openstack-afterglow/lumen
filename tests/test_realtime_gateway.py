@@ -85,7 +85,9 @@ class FakeUpstream:
             await self.queue.put(json.dumps(event))
 
     async def recv(self):
-        return await self.queue.get()
+        message = await self.queue.get()
+        # Gemini Live delivers its JSON messages as binary WebSocket frames.
+        return message.encode() if self.provider == "gemini" else message
 
 
 class FakeBrowser:

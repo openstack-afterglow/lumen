@@ -410,7 +410,9 @@ func perplexityAgent(model, base string) bool {
 	if strings.HasSuffix(path, "/v1") {
 		return true
 	}
-	return strings.Contains(strings.TrimPrefix(model, "perplexity/"), "/") || (strings.Contains(model, "/") && !strings.HasPrefix(model, "perplexity/"))
+	// Agent API model IDs are namespaced ("perplexity/glm-5.3", "openai/gpt-6.2-sol"); Chat Completions
+	// accepts only the bare legacy Sonar IDs and rejects every namespaced ID as an invalid model.
+	return strings.Contains(model, "/")
 }
 func setStream(raw []byte, stream bool, wire string) []byte {
 	if wire == "gemini" || wire == "gemini_count" {
