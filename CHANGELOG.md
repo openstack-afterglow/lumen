@@ -2,7 +2,12 @@
 
 ## Unreleased
 
-## 0.6.31 — 2026-12-13 (release candidate)
+## 0.6.32 — 2026-12-13 (release candidate)
+
+- **오디오 스튜디오 수정 / Audio studio fix:** OpenAI 음성 합성 결과(ID3 태그 없는 MPEG Layer III 프레임)를 자산 검사기가 파일 형식 미확인으로 거부해 TTS 실행이 모두 `provider_result_unknown`으로 실패했다. 첫 프레임 헤더를 확인하고 mutagen으로 전체 스트림을 해석할 수 있을 때만 `audio/mpeg`로 인정한다(ADTS AAC 제외). / Speech output without an ID3 tag was rejected by the asset inspector, so every TTS run failed; bare MPEG Layer III streams are now recognised after a full mutagen parse.
+- **DB 영향 / Database impact:** 없음 / None.
+
+## 0.6.31 — 2026-12-13 (published; deployed to DMS Lab 10:37–10:46 UTC)
 
 - **스킬 디렉터리 / Skill directory:** 채팅 스킬 탭에서 skills.sh를 검색하고 `npx skills add owner/repo --skill name`·`owner/repo`·GitHub·skills.sh URL을 붙여 넣어 `SKILL.md` 하나를 스킬로 가져올 수 있다. `GET /v1/skills/directory/{status,search,resolve,preview}`, `POST /v1/skills/directory/import`, 관리자용 `POST /v1/admin/skills/directory/import`(전역 스킬). 지침 텍스트만 가져오며 스크립트·리소스·allowed-tools는 가져오지 않고, 미리 본 SHA-256과 같은 내용만 가져온다(다르면 409). 외부 접근은 `skills.sh`·`raw.githubusercontent.com`(+ 중첩 폴더용 `api.github.com`)로 고정된다. 끄려면 Kolla `lumen_skill_directory_enabled: false`. / Search skills.sh or paste an install command, preview, and import one SKILL.md as a private skill (global for administrators); instructions only, digest-pinned, fixed hosts, switch `lumen_skill_directory_enabled`.
 - **DB 영향 / Database impact:** additive migration 046 (`chat_skills.source_ref`, `source_digest`, NULL 허용). 이전 이미지는 새 열을 무시한다. / Additive nullable columns; previous images ignore them.
