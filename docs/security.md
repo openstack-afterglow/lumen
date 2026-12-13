@@ -2,6 +2,12 @@
 
 > **0.6.10 candidate integration — unverified, not deployed.** These are source-defined security boundaries. Dated or passing receipts retained from the original account/private-runtime branch or published baseline apply only to those original sources, not this integrated candidate. No checks were run for this documentation integration.
 
+## Image gallery access
+
+Only the owner in the originating project can toggle a completed image run. An explicit share exposes its prompt, options, model, captured Keystone owner name, per-run usage and clean generated outputs to other ordinary readers in the exact Keystone project domain. Reserved Personal and Accounts domains cannot publish or read organization shares. Restricted credentials never gain cross-project access through this route. No gallery operation reads a caller-supplied domain, looks up another user's profile, or broadens the ordinary asset endpoint. Each stream request rechecks publication or exact owner and project, output linkage and clean status; private cache headers prevent reuse after unsharing. A recipient may still retain an already-downloaded image.
+
+Chat tool arguments cannot choose a payer, share flag, destination or provider account. Image admission and the worker's pre-provider fence recheck the original credential scopes, reserve the bounded media charge and use the same scanned asset pipeline as the Studio. Chat completion receives an owned canonical image part, never a provider URL or bearer credential.
+
 ## Organization MCP and cloud-mutation consent
 
 Organization MCP secrets belong to an exact live Keystone domain. Only its legitimate manager (canonical Default-project or direct domain assignment, excluding derived Afterglow projection groups) or an unrestricted human system administrator may mutate them. Project admin/member privileges and client-supplied domain flags do not grant management. Domain members list secret-free metadata and explicitly activate an exact configuration. Frozen runs revalidate membership, configuration fingerprint, activation generation and current OAuth credential version before new I/O. OAuth callbacks recheck the manager before exchanging or saving a shared domain token.

@@ -535,6 +535,10 @@ async def v2_tool_bindings(
         bindings[binding.definition.name] = binding
 
     if include_platform:
+        if ctx.image_tool_enabled:
+            from . import image_tool
+
+            add(image_tool.binding())
         for binding in vault_bindings(ctx).values():
             add(binding)
 
@@ -725,6 +729,10 @@ async def _legacy_dynamic_bindings(ctx: ToolContext) -> dict[str, ToolBinding]:
             include_platform=False,
         )
         preloaded.update(vault_bindings(ctx))
+        if ctx.image_tool_enabled:
+            from . import image_tool
+
+            preloaded[image_tool.NAME] = image_tool.binding()
         session.legacy_bindings.update(
             (name, binding)
             for name, binding in preloaded.items()

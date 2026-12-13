@@ -8,22 +8,29 @@ import io
 import os
 import uuid
 from contextlib import suppress
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 
 import pytest
 from provider_fixtures import configured_provider
 from sqlalchemy import delete, event, func, select, text
 
+from lumen.config import get_settings
 from lumen.db import close_db, get_session_factory, init_db
 from lumen.models.chat_assets import ChatAsset, ChatRunAsset
 from lumen.models.chat_db import ChatUsageLog, LlmModel
 from lumen.models.chat_runs import ChatModelCallReservation, ChatRun, ChatRunSegment
-from lumen.services import assets, credit
+from lumen.services import assets, credit, image_gallery
 from lumen.services.durable_runs import budgets, images, queries
+from lumen.services.durable_runs.common import _payload
 from lumen.services.durable_runs.errors import DurableRunConflict, DurableRunInputError
 from lumen.services.infrastructure.store import register_worker
 from lumen.services.providers import routing
 from lumen.services.run_store import claim_queued_run
+from lumen.services.tool_runtime import image_tool
+from lumen.services.tool_runtime.contracts import ToolBindingSession
+from lumen.services.tool_runtime.dispatch import context_execute_result
+from lumen.services.tools import ToolContext
 from lumen.services.usage_breakdown import ModalityTokens, UsageBreakdown
 from lumen.services.worker_routing import use_read_committed
 
@@ -73,7 +80,7 @@ async def test_durable_image_settlement_and_unknown_recovery(monkeypatch):
                 session.add(ChatAsset(id=asset_id, project_id=project_id, user_id=user_id,
                       object_key=f"image-test/{nonce}/{asset_id}", bucket_name="image-test",
                       original_name=original_name, mime_type=media_type, size_bytes=len(data),
-                      sha256="0" * 64, status="clean", media_metadata={}))
+                      sha256="0" * 64, status="clean", media_metadata={"width": 1, "height": 1}))
                 session.add(ChatRunAsset(run_id=run_id, asset_id=asset_id, purpose="output"))
             return {"id": asset_id}
         monkeypatch.setattr(assets, "create_generated_asset_bytes", store_generated)
@@ -91,6 +98,8 @@ async def test_durable_image_settlement_and_unknown_recovery(monkeypatch):
             return images.image_transport.ImageResult([(_PNG, "image/png")])
         monkeypatch.setattr(images.image_transport, "generate_images", provider_call)
         request = {"model_id": str(model_id), "prompt": "A cobalt cube", "size": "1024x1024", "quality": "high", "n": 1}
+        gallery_reader = {"auth_type": "keystone", "credential_class": "keystone", "domain_id": project_id,
+                          "gallery_domain_id": project_id, "project_id": "another-project", "user_id": "member"}
         prepared = await images.prepare_image_run(request, project_id=project_id, user_id=user_id)
         rolled_back_id = None
         with pytest.raises(RuntimeError, match="caller rollback"):
@@ -109,9 +118,13 @@ async def test_durable_image_settlement_and_unknown_recovery(monkeypatch):
             assert await session.get(ChatRun, rolled_back_id) is None
         assert invoked == []
         key = str(uuid.uuid4())
-        first = await images.admit_image_run(request, project_id=project_id, user_id=user_id, client_request_id=key)
-        repeated = await images.admit_image_run({key: value for key, value in request.items() if key != "n"},
-                                                project_id=project_id, user_id=user_id, client_request_id=key)
+        request = {**request, "share": True, "style": "ink"}
+        first = await images.admit_image_run(request, project_id=project_id, user_id=user_id, client_request_id=key,
+                                             image_share_domain_id=project_id, image_owner_name="Keystone Name")
+        replay = {key: value for key, value in request.items() if key != "n"}
+        repeated = await images.admit_image_run(replay, project_id=project_id, user_id=user_id, client_request_id=key,
+                                                image_share_domain_id=project_id)
+        assert not (await image_gallery.list_items(gallery_reader, view="shared", limit=10, before=None)).items
         assert first.run_id == repeated.run_id
         with pytest.raises(DurableRunConflict, match="idempotency_key_reused"):
             await images.admit_image_run({**request, "prompt": "A red sphere"}, project_id=project_id,
@@ -136,6 +149,9 @@ async def test_durable_image_settlement_and_unknown_recovery(monkeypatch):
         assert len(response.output_assets) == 1
         asset_id = response.output_assets[0]["asset_id"]
         assert response.output_assets[0]["download_url"] == f"/v1/assets/{asset_id}/download"
+        card, = (await image_gallery.list_items(gallery_reader, view="shared", limit=10, before=None)).items
+        assert str(card.run_id) == first.run_id and card.owner_name == "Keystone Name"
+        assert card.options.style == "ink" and str(card.images[0].asset_id) == asset_id
         materialized = await images.image_result(run_id=first.run_id, user_id=user_id, project_id=project_id)
         assert base64.b64decode(materialized["data"][0]["b64_json"]) == _PNG
         with pytest.raises(assets.AssetError, match="asset forbidden"):
@@ -191,6 +207,46 @@ async def test_durable_image_settlement_and_unknown_recovery(monkeypatch):
             assert (await session.execute(select(ChatUsageLog).where(
                 ChatUsageLog.run_id == third.run_id))).scalars().all() == []
         assert invoked == ["A cobalt cube"]
+
+        parent_id = str(uuid.uuid4())
+        async with factory() as session, session.begin():
+            session.add(ChatRun(id=parent_id, user_id=user_id, project_id=project_id, run_scope="temporary",
+                run_kind="completion", status="running", lease_expires_at=datetime.now(UTC) + timedelta(seconds=30),
+                model_name="text", capability_snapshot={"image_tool_enabled": True}, pricing_snapshot={},
+                client_request_id=str(uuid.uuid4()), request_fingerprint="parent", fingerprint_version=1))
+        monkeypatch.setattr(get_settings(), "chat_default_image_model_id", model_id)
+        children = []
+
+        async def run_media(run_id):
+            registration = await _media_worker("image-tool-worker")
+            async with factory() as session, session.begin():
+                await use_read_committed(session)
+                run = await claim_queued_run(session, run_id, owner="image-tool-worker", registration_id=registration)
+                assert run is not None
+            children.append(run.id)
+            assert await images.execute_image_run(run.id, owner=run.lease_owner,
+                payload={**_payload(run), "user_id": user_id, "project_id": project_id},
+                capability_snapshot=run.capability_snapshot, pricing_snapshot=run.pricing_snapshot)
+
+        monkeypatch.setattr(images, "wake_run", run_media)
+        tool_ctx = ToolContext(project_id=project_id, user_id=user_id, run_id=parent_id, tool_call_id="draw-image",
+                               image_tool_enabled=True, binding_session=ToolBindingSession(), execution_hooks=object())
+        tool_args = {"prompt": "A violet kite"}
+        first_tool = await context_execute_result(image_tool.NAME, tool_args, tool_ctx)
+        assert first_tool.status == "completed"
+        part, = first_tool.display
+        assert part["type"] == "image" and part["width"] == part["height"] == 1
+        assert (await context_execute_result(image_tool.NAME, tool_args, tool_ctx)).display == first_tool.display
+        assert invoked == ["A cobalt cube", "A violet kite"]
+        child_id, = children
+        async with factory() as session:
+            child = await session.get(ChatRun, child_id)
+            assert child.status == "completed" and child.image_share_domain_id is None
+            log, = (await session.scalars(select(ChatUsageLog).where(ChatUsageLog.run_id == child_id))).all()
+            assert log.raw_cost == Decimal("0.04")
+            assert await session.get(ChatRunAsset, (child_id, part["asset_id"], "output")) is not None
+        rejected = await context_execute_result(image_tool.NAME, {**tool_args, "n": 5}, tool_ctx)
+        assert rejected.warning_code == "invalid_tool_arguments" and children == [child_id]
     finally:
         await close_db()
 

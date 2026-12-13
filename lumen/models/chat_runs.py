@@ -41,6 +41,8 @@ class ChatRun(Base):
     project_id: Mapped[str] = mapped_column(VARCHAR(64), nullable=False)
     user_id: Mapped[str] = mapped_column(VARCHAR(64), nullable=False)
     payer_domain_id: Mapped[str | None] = mapped_column(VARCHAR(64))
+    image_share_domain_id: Mapped[str | None] = mapped_column(VARCHAR(64))
+    image_owner_name: Mapped[str | None] = mapped_column(VARCHAR(255))
     model_name: Mapped[str] = mapped_column(VARCHAR(190), nullable=False)
     source: Mapped[str] = mapped_column(VARCHAR(10), nullable=False, default="web")
     # No FK: API-key revocation must not delete accepted run provenance.
@@ -103,6 +105,8 @@ class ChatRun(Base):
         Index("idx_chat_runs_worker_pool_workload_status", "worker_pool_id", "workload_class", "status", "created_at", "id"),
         Index("idx_chat_runs_worker_registration_lease", "worker_registration_id", "status", "lease_expires_at"),
         Index("idx_chat_runs_batch_status", "batch_id", "status"),
+        Index("idx_chat_runs_image_shared", "image_share_domain_id", "run_kind", "status", "created_at", "id"),
+        Index("idx_chat_runs_image_mine", "project_id", "user_id", "run_kind", "status", "created_at", "id"),
         CheckConstraint(
             "workload_class IN ('online_text','online_media','batch','realtime')", name="ck_chat_runs_workload_class"
         ),

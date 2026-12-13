@@ -187,6 +187,8 @@ class NativeMediaModelSelection(BaseModel):
 
 class ImageGenerationRequest(ImageOptions, NativeMediaModelSelection):
     provider_id: int | None = None
+    share: bool = False
+    style: str | None = Field(default=None, min_length=1, max_length=120)
 
 
 class ImageEditRequest(ImageGenerationRequest):

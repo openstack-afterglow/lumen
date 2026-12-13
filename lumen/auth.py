@@ -34,6 +34,8 @@ class Principal(TypedDict):
     auth_type: Literal["keystone", "api_key"]
     credential_class: Literal["keystone", "personal_key", "service_key", "claude_gateway"]
     domain_id: str | None
+    gallery_domain_id: NotRequired[str | None]
+    keystone_user_name: NotRequired[str | None]
     payer: Payer
     user_id: str
     project_id: str
@@ -303,7 +305,19 @@ def _resolve_project_authority(
             raise ValueError("Assigned Keystone role ID absent from current catalog")
         reached = role_ids if issued_role_ids is None else role_ids.intersection(issued_role_ids)
         roles = sorted(name for name, rid in global_ids.items() if rid in reached)
-        return {"roles": roles, "is_system_admin": is_system_admin, "domain_id": project.domain_id}
+        domain = domains[project.domain_id]
+        name = getattr(domain, "name", None)
+        kind = getattr(domain, "afterglow_domain_kind", None)
+        shareable = (
+            issued_role_ids is None and isinstance(name, str) and bool(name)
+            and name.casefold() not in {"account", "accounts", "personal"}
+            and kind not in ("account", "personal")
+        )
+        return {
+            "roles": roles, "is_system_admin": is_system_admin, "domain_id": project.domain_id,
+            "gallery_domain_id": project.domain_id if shareable else None,
+            "keystone_user_name": getattr(user, "name", None),
+        }
     except HTTPException:
         raise
     except Exception as exc:
@@ -460,6 +474,8 @@ def _keystone_principal(info: dict, token: str) -> Principal:
         "auth_type": "keystone",
         "credential_class": "keystone",
         "domain_id": info["domain_id"],
+        "gallery_domain_id": info.get("gallery_domain_id"),
+        "keystone_user_name": info.get("keystone_user_name"),
         "payer": info["payer"],
         "user_id": info["user_id"],
         "project_id": info["project_id"],

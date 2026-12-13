@@ -163,10 +163,28 @@ async def test_native_sdk_member_alone_grants_all_project_actions_without_servic
         {"prior": "member", "implied": "reader"},
     ]})
     current = await auth.resolve_project_authority(OWNER_ID, PROJECT_ID)
-    assert current == {"roles": ["member"], "is_system_admin": False, "domain_id": "default"}
+    assert current == {"roles": ["member"], "is_system_admin": False, "domain_id": "default",
+                       "gallery_domain_id": "default", "keystone_user_name": OWNER_ID}
     assert capabilities({"user_id": OWNER_ID, "project_id": PROJECT_ID, **current}) == SERVICE_CAPABILITIES
     assert auth._is_system_admin(OWNER_ID) is False
     assert auth._is_system_admin(DIRECTORY_ID) is True
+
+
+@pytest.mark.parametrize(("domain_name", "marker", "shareable"), [
+    ("Personal", None, False), ("Renamed Personal", "personal", False),
+    ("Accounts", None, False), ("Research", "organization", True),
+])
+async def test_gallery_uses_existing_project_domain_and_user_reads(native_directory, domain_name, marker, shareable):
+    domain = {"id": "default", "name": domain_name, "enabled": True, "afterglow_domain_kind": marker}
+    native_directory.configure({"owner_roles": ["member"], "domains": {"default": domain},
+                                "user_overrides": {"name": "display-name"}})
+    start = len(native_directory.state.requests)
+    authority = await auth.resolve_project_authority(OWNER_ID, PROJECT_ID)
+    assert authority["gallery_domain_id"] == ("default" if shareable else None)
+    assert authority["keystone_user_name"] == "display-name"
+    paths = [path for method, path, _ in native_directory.state.requests[start:] if method == "GET"]
+    assert paths.count("/v3/domains/default") == 1
+    assert paths.count(f"/v3/users/{OWNER_ID}") == 1
 
 
 @pytest.mark.parametrize("patch", [{"owner_roles": []}, {"owner_enabled": False}, {"project_enabled": False}])
@@ -254,6 +272,7 @@ def test_native_sdk_token_auth_preserves_fixed_project_and_rejects_role_headers(
 async def test_native_sdk_system_admin_target_keeps_original_connection_scope(native_directory):
     assert await auth.resolve_project_authority(DIRECTORY_ID, PROJECT_ID) == {
         "roles": [], "is_system_admin": True, "domain_id": "default",
+        "gallery_domain_id": "default", "keystone_user_name": DIRECTORY_ID,
     }
     info = await auth.require_token(
         x_auth_token=DIRECTORY_TOKEN, bearer=None,
@@ -366,7 +385,8 @@ async def test_native_sdk_non_admin_cannot_select_foreign_target(native_director
 @pytest.mark.parametrize("logical_project_id", [DIRECTORY_PROJECT_ID, PROJECT_ID], ids=["home", "target"])
 async def test_native_http_system_admin_without_target_roles_crud(native_directory, native_routes, logical_project_id):
     authority = await auth.resolve_project_authority(DIRECTORY_ID, PROJECT_ID)
-    assert authority == {"roles": [], "is_system_admin": True, "domain_id": "default"}
+    assert authority == {"roles": [], "is_system_admin": True, "domain_id": "default",
+                         "gallery_domain_id": "default", "keystone_user_name": DIRECTORY_ID}
     headers = _admin_headers(logical_project_id)
     for method, path, payload, _store, status in _AUTH_REQUESTS:
         response = await native_routes.client.request(method, path, json=payload, headers=headers)
@@ -395,6 +415,7 @@ async def test_native_http_admin_source_scope_matrix_crud(native_directory, nati
     assert source.headers["X-Target-Project-Id"] == PROJECT_ID
     assert await auth.resolve_project_authority(source.user_id, PROJECT_ID) == {
         "roles": [], "is_system_admin": True, "domain_id": "default",
+        "gallery_domain_id": "default", "keystone_user_name": source.user_id,
     }
     for method, path, payload, store, status in _AUTH_REQUESTS:
         before = native_routes.storage[store].await_count
@@ -430,7 +451,8 @@ async def test_native_http_admin_source_scope_matrix_denied(
         # The password directory reader retains native home-project admin;
         # revoking requester authority must not also revoke metadata access.
         directory_home = await auth.resolve_project_authority(DIRECTORY_ID, DIRECTORY_PROJECT_ID)
-        assert directory_home == {"roles": ["admin", "member", "reader"], "is_system_admin": False, "domain_id": "default"}
+        assert directory_home == {"roles": ["admin", "member", "reader"], "is_system_admin": False,
+                                  "domain_id": "default", "gallery_domain_id": "default", "keystone_user_name": DIRECTORY_ID}
         assert native_directory.client.get("/v3/roles", headers={"X-Auth-Token": DIRECTORY_TOKEN}).status_code == 200
     # Valid issued snapshots cannot stand in for current directory authority.
     snapshot = native_directory.client.get(
@@ -552,7 +574,8 @@ async def test_native_http_revoked_system_assignment_rejects_foreign_target(nati
     assert snapshot["is_system_admin"] is False
     assert snapshot["connection_project_id"] == DIRECTORY_PROJECT_ID
     home = await auth.resolve_project_authority(DIRECTORY_ID, DIRECTORY_PROJECT_ID)
-    assert home == {"roles": ["admin", "member", "reader"], "is_system_admin": False, "domain_id": "default"}
+    assert home == {"roles": ["admin", "member", "reader"], "is_system_admin": False, "domain_id": "default",
+                    "gallery_domain_id": "default", "keystone_user_name": DIRECTORY_ID}
     assert native_directory.client.get("/v3/roles", headers={"X-Auth-Token": DIRECTORY_TOKEN}).status_code == 200
     for method, path, payload, _store, _status in _AUTH_REQUESTS:
         response = await native_routes.client.request(method, path, json=payload, headers=headers)
@@ -594,7 +617,8 @@ async def test_native_http_final_authority_rejects_mid_request_system_revocation
             await auth.resolve_project_authority(native_admin_source.user_id, PROJECT_ID)
         assert exc.value.status_code == 403
     directory_home = await auth.resolve_project_authority(DIRECTORY_ID, DIRECTORY_PROJECT_ID)
-    assert directory_home == {"roles": ["admin", "member", "reader"], "is_system_admin": False, "domain_id": "default"}
+    assert directory_home == {"roles": ["admin", "member", "reader"], "is_system_admin": False,
+                              "domain_id": "default", "gallery_domain_id": "default", "keystone_user_name": DIRECTORY_ID}
     for mock in native_routes.storage.values():
         mock.assert_not_awaited()
 
@@ -644,6 +668,7 @@ async def test_native_http_system_admin_disabled_or_deleted_target_denied(native
 async def test_native_sdk_zero_target_role_admin_pre_io_authority_fenced(native_directory, scope, patch, error):
     assert await auth.resolve_project_authority(DIRECTORY_ID, PROJECT_ID) == {
         "roles": [], "is_system_admin": True, "domain_id": "default",
+        "gallery_domain_id": "default", "keystone_user_name": DIRECTORY_ID,
     }
     session = SimpleNamespace(execute=AsyncMock(side_effect=AssertionError("Web execution must not load an API-key row")))
     provider_io = AsyncMock()
@@ -710,6 +735,7 @@ async def test_native_sdk_effective_system_empty_raw_grants_authorize(native_dir
     assert ks.role_assignments.list(user=PROJECTLESS_ADMIN_ID, project=PROJECT_ID, effective=True) == []
     assert await auth.resolve_project_authority(PROJECTLESS_ADMIN_ID, PROJECT_ID) == {
         "roles": [], "is_system_admin": True, "domain_id": "default",
+        "gallery_domain_id": "default", "keystone_user_name": PROJECTLESS_ADMIN_ID,
     }
     # Issued admin/member names do not establish native target membership.
     assert native_directory.client.get("/v3/users/" + PROJECTLESS_ADMIN_ID,
@@ -1098,6 +1124,7 @@ async def test_native_sdk_distinct_user_and_project_domains_both_required(native
     else:
         assert await auth.resolve_project_authority(PROJECTLESS_ADMIN_ID, PROJECT_ID) == {
             "roles": [], "is_system_admin": True, "domain_id": "project-domain",
+            "gallery_domain_id": "project-domain", "keystone_user_name": PROJECTLESS_ADMIN_ID,
         }
         endpoints = {path for method, path, _query in native_directory.state.requests if method == "GET"}
         assert {"/v3/domains/user-domain", "/v3/domains/project-domain"} <= endpoints
@@ -1558,7 +1585,8 @@ async def test_native_http_reduced_member_id_can_issue_all_local_actions_without
         "application_credential": {"id": "synthetic-appcred"}, "roles": _issued_roles("member"),
     }}})
     authority = auth._resolve_project_authority(OWNER_ID, PROJECT_ID, issued_role_ids=(role_id("member"),))
-    assert authority == {"roles": ["member"], "is_system_admin": False, "domain_id": "default"}
+    assert authority == {"roles": ["member"], "is_system_admin": False, "domain_id": "default",
+                         "gallery_domain_id": None, "keystone_user_name": OWNER_ID}
     response = await native_routes.client.post("/v1/api-keys", headers=_headers(OWNER_TOKEN, PROJECT_ID),
         json={"name": "member-only-issued-ceiling", "scopes": sorted(api_key_store.API_KEY_SCOPES)})
     assert response.status_code == 201, response.text

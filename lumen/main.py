@@ -589,6 +589,9 @@ def custom_openapi() -> dict:
         ("/v1/temp-completions", "post"): ["native:runs:write"],
         ("/v1/chat/images/generations", "post"): ["native:images:write"],
         ("/v1/chat/images/edits", "post"): ["native:images:write", "native:assets:read"],
+        ("/v1/chat/images/gallery", "get"): ["native:runs:read"],
+        ("/v1/chat/images/gallery/{run_id}/assets/{asset_id}", "get"): ["native:runs:read"],
+        ("/v1/chat/images/runs/{run_id}/share", "put"): ["native:images:write"],
         ("/v1/chat/audio/transcriptions", "post"): ["native:audio:write", "native:assets:read"],
         ("/v1/chat/realtime/sessions", "post"): ["native:realtime:write"],
         ("/v1/conversations/{conversation_id}/messages/{message_id}/regenerate", "post"): [

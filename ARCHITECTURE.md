@@ -25,6 +25,12 @@ A completion selects a tier with `features.model_tier`: without a named model th
 
 Settled usage components and reservations use each attempted route's rates and attribution. Known rejections settle at zero; indeterminate attempts keep their holds. The assistant message retains its actual model name. Native `/v1/runs/{run_id}/events` exposes `model_fallback` as a named SSE event; message execution history likewise exposes the public activity. See [operations](docs/operations.md#chat-model-tiers-migration-043).
 
+### Organization image gallery and chat image tool
+
+Migration 047 adds nullable publication domain and owner label fields to `chat_runs`, and adds owner and organization keyset indexes. Gallery reads project encrypted intent, settled usage and clean output asset links; they do not copy prompt, asset or ledger rows. Only completed runs are visible, including for stream requests. The existing Keystone authority lookup already loads the project domain and user: it supplies the gallery's publication eligibility and owner label without extra directory queries. The gallery never substitutes payer domain for visibility authority.
+
+Ordinary chat exposes `generate_image` through the native built-in tool selection. The tool uses a deterministic media-run idempotency key and dispatches to `online_media` with the original payer, key and credential attenuation. The normal image worker validates a live originating chat before committing the media credit hold and provider I/O. Chat journals the resulting owned asset through canonical `image` parts (or `file` if dimensions are unavailable); the media ledger settles once, separately from text usage. Protocol v2 retains its approval boundary. Explicitly budgeted agent runs do not use the separate media hold.
+
 ### Dashboard Agent Vault
 
 Migration 040 makes MariaDB `memory_vault_notes` and immutable revisions the source of truth for both Agent Vault and chat memory. `/v1/vault` accepts only current, unrestricted human Keystone principals. A human reads only their global notes and notes in the selected project's verified domain; optional Vault project keys and agent roles are private subnamespaces, not OpenStack authority or shared storage.
@@ -693,9 +699,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "523d57c65cba72d5778e27dd96fe6d5a4e0df6efb8d7fe371d0209b26bc1d973",
-  "reviewed_at": "2026-12-13T10:57:21Z",
-  "summary": "0.6.32: bare MPEG speech output accepted by the asset inspector"
+  "source_sha256": "f6b72afeb86f428fe10310eb196fb636a921846e58b761ec13274117c4d159e3",
+  "reviewed_at": "2026-12-13T11:13:26Z",
+  "summary": "Scope image visibility to verified Keystone domains and route chat image requests through durable media admission."
 }
 ```
 <!-- architecture-review:end -->

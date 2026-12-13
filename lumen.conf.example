@@ -240,6 +240,8 @@ allowlist = [
 [chat]
 chat_execution_protocol_version = 1
 chat_default_model = ""
+# Optional: pin the image model row used by the generate_image chat tool.
+# chat_default_image_model_id = 123
 chat_compat_run_timeout_seconds = 300
 chat_credit_per_usd = 1000.0
 chat_default_monthly_quota = 100000.0

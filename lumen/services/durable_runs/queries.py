@@ -72,6 +72,7 @@ async def owned_run_response(*, run_id: str, project_id: str, user_id: str) -> C
             ]
         return ChatRunResponse(
             run_id=run.id,
+            model_name=run.model_name if run.run_kind == "image" else None,
             status=run.status,
             conversation_id=run.conversation_id,
             temp_thread_id=run.temp_thread_id,

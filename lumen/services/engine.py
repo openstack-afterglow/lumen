@@ -54,6 +54,7 @@ async def stream(
     sandbox_lease: tuple[str, int] | None = None,
     sandbox_tools: list[dict[str, str]] | None = None,
     vault_domain_id: str | None = None,
+    image_tool_enabled: bool = False,
 ) -> AsyncIterator[dict]:
     async for ev in graph.stream(
         model=model,
@@ -96,5 +97,6 @@ async def stream(
         sandbox_lease=sandbox_lease,
         sandbox_tools=sandbox_tools,
         vault_domain_id=vault_domain_id,
+        image_tool_enabled=image_tool_enabled,
     ):
         yield ev
