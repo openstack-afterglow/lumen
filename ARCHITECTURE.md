@@ -701,9 +701,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "0b9674e2983e9a502063642f2d59b75f354c5e8a2d4ec6ac09e39b2cf0593877",
-  "reviewed_at": "2026-12-14T08:43:44Z",
-  "summary": "Document administrator-only masked provider key hints without changing selection or storage."
+  "source_sha256": "54be9fbaf43c912df9635f36ac63147464f7b7f0e50e2ecb2448517bda0a0741",
+  "reviewed_at": "2026-12-14T09:14:57Z",
+  "summary": "0.6.41: masked key hints, Gemini image models"
 }
 ```
 <!-- architecture-review:end -->
