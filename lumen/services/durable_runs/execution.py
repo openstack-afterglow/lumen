@@ -693,8 +693,16 @@ def _provider_credit_bound(
         raise DurableRunError("bounded provider output requires max_tokens")
     if count.tokens is not None and type(limit) is int and count.tokens > limit:
         raise DurableRunError("provider context exceeds frozen input bound")
-    return _bounded_credits(pricing, _input_hold_tokens(count, limit) if priced_input else 0,
-                            max_tokens if priced_output else 0)
+    # Provider-side search puts results into this call's billed input, which no local count sees.
+    native_search = _native_search_enabled(capabilities) and not summary
+    input_tokens = (limit if native_search else _input_hold_tokens(count, limit)) if priced_input else 0
+    return _bounded_credits(pricing, input_tokens, max_tokens if priced_output else 0)
+
+
+def _native_search_enabled(capabilities: dict) -> bool:
+    features = capabilities.get("effective_features")
+    search = features.get("web_search") if isinstance(features, dict) else None
+    return isinstance(search, dict) and search.get("enabled") is True and search.get("mode") == "native"
 
 
 # The input part of a call hold covers the prompt actually sent, not the model's whole context window:

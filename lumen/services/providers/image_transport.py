@@ -54,7 +54,10 @@ _GEMINI_MODELS = frozenset({
     "gemini-2.5-flash-image", "gemini-2.5-flash-image-preview",
     "gemini-3-pro-image", "gemini-3-pro-image-preview",
     "gemini-3.1-flash-image", "gemini-3.1-flash-image-preview",
+    "gemini-3.1-flash-lite-image", "gemini-nano-banana-2.1", "gemini-nano-banana-3",
 })
+# Gemini image models that publish only a 1K output size.
+_GEMINI_1K_MODELS = frozenset({"gemini-3.1-flash-lite-image"})
 _SIZES = {"auto": None, "1024x1024": "1:1", "1536x1024": "3:2", "1024x1536": "2:3"}
 _MIMES = {"image/png", "image/jpeg", "image/webp"}
 _FORMAT_MIME = {"png": "image/png", "jpeg": "image/jpeg", "webp": "image/webp",
@@ -223,6 +226,8 @@ def validate_image_request(
             qualities |= {"xhigh", "max"}
     elif model.startswith("gemini-2.5-"):
         qualities = {"auto"}
+    elif model in _GEMINI_1K_MODELS:
+        qualities = {"auto", "1k"}
     else:
         qualities = {"auto", "1k", "2k", "4k"}
     if quality not in qualities:

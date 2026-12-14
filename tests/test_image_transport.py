@@ -704,3 +704,15 @@ async def test_legacy_direct_images_settle_with_optional_output_split_missing(mo
     assert any(part["kind"] == "image_output_tokens" and part["cost_usd"] == "0.1344000000" for part in components)
     with pytest.raises(ValueError, match="exceeds reservation"):
         _price_token_image({**prices, "reservation_usd": "0.10"}, evidence, model_name=model)
+
+
+@pytest.mark.parametrize("model,sizes", [
+    ("gemini-nano-banana-3", {"auto", "1k", "2k", "4k"}),
+    ("gemini-nano-banana-2.1", {"auto", "1k", "2k", "4k"}),
+    ("gemini-3.1-flash-lite-image", {"auto", "1k"}),
+])
+def test_current_gemini_image_models_offer_only_their_published_sizes(model, sizes):
+    route = {**_token_route("gemini"), "api_model_name": model}
+    assert image_transport.image_route_ready(route)
+    offered = {variant.rsplit(":", 1)[1] for variant in image_transport.available_image_variants(route)}
+    assert offered == sizes
