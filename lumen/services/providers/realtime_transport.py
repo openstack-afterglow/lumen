@@ -58,7 +58,13 @@ _GEMINI_REALTIME_MODELS = frozenset({
     "gemini-2.0-flash-live-001",
     "gemini-3.8-live",
     "gemini-4-live",
+    # Live API conversation models listed by the Gemini API (bidiGenerateContent).
+    "gemini-2.5-flash-native-audio-preview-12-2025",
+    "gemini-3.1-flash-live-preview",
+    "gemini-3.8-live-extended-thinking",
 })
+# Gemini Live models that reject a setup without an explicit thinking level.
+GEMINI_LIVE_THINKING_LEVELS = {"gemini-3.8-live-extended-thinking": "medium"}
 _DEFAULT_MAX_DURATION_SECONDS = 300
 _MAX_DURATION_SECONDS = 900
 _MIN_DURATION_SECONDS = 10

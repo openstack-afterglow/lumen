@@ -29,6 +29,7 @@ from lumen.services.usage_breakdown import UsageBreakdown
 from .errors import ProviderValidationError
 from .realtime_transport import (
     CLOSE_TIMEOUT_SECONDS,
+    GEMINI_LIVE_THINKING_LEVELS,
     REASONING_EFFORTS,
     RESPONSE_MAX_OUTPUT_TOKENS,
     RESPONSE_POST_INSTRUCTION_TOKENS,
@@ -1085,6 +1086,8 @@ async def relay_audio(
             else:
                 config = {"responseModalities": ["AUDIO"], "speechConfig": {
                     "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}}}
+                if thinking_level := GEMINI_LIVE_THINKING_LEVELS.get(route["api_model_name"]):
+                    config["thinkingConfig"] = {"thinkingLevel": thinking_level}
                 setup: dict = {"model": "models/" + route["api_model_name"], "generationConfig": config,
                                "inputAudioTranscription": {}, "outputAudioTranscription": {}}
                 if instructions:

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.44 — 2026-12-14 (release candidate)
+
+- **Gemini Live 모델 추가 / More Gemini Live models:** realtime 허용 목록에 `gemini-2.5-flash-native-audio-preview-12-2025`, `gemini-3.1-flash-live-preview`, `gemini-3.8-live-extended-thinking`을 추가했다. 세 모델 모두 운영 Gemini 키로 Live API setup이 성공하는 것을 확인했다. `gemini-3.8-live-extended-thinking`은 thinking level 없이 setup하면 거부되므로 `thinkingConfig.thinkingLevel=medium`을 보낸다. `gemini-robotics-er-2-streaming-preview`와 `gemini-3.5-transcribe-live`는 오디오 응답을 지원하지 않아 제외했다.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.43 — 2026-12-14 (release candidate)
 
 - **미디어 실행 권한 확인 만료 / Media dispatch approval expiry:** 이미지·오디오 실행은 Keystone 권한을 읽은 뒤 5초 안에 결제 풀 잠금과 예약까지 끝내야 했다. 같은 도메인 결제 풀을 쓰는 실행이 동시에 몰려 잠금 대기가 5초를 넘으면, 권한이 그대로인데도 `api_key_unauthorized`("no longer authorized")로 실패했다(2026-12-14 OpenAI 이미지 38건 중 6건, 과금 없음). 이제 승인 시간만 지난 경우에는 권한을 다시 읽고 최대 3번 다시 시도하며, 대기 시간을 경고 로그로 남긴다. 실제로 권한이 거부되거나 바뀐 경우는 이전처럼 바로 실패한다. 3번 모두 시간이 지나면 `inference_authority_unavailable`(재시도 가능)로 끝난다. 공급자 호출 전 단계라 중복 과금은 없다.

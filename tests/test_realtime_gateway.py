@@ -149,6 +149,29 @@ async def test_native_realtime_relay_translates_frames_without_persisting_them(m
         assert captured["url"].endswith("?key=upstream-private-key")
         assert captured["additional_headers"] == {}
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("model,level", [("gemini-3.8-live-extended-thinking", "medium"), ("gemini-4-live", None)])
+async def test_gemini_live_setup_sends_a_thinking_level_only_where_required(monkeypatch, model, level):
+    encoded = base64.b64encode(b"\0\1" * 160).decode()
+    upstream = FakeUpstream("gemini", encoded)
+
+    class Connection:
+        async def __aenter__(self):
+            return upstream
+        async def __aexit__(self, *_):
+            return None
+
+    monkeypatch.setattr(realtime_protocol.websockets, "connect", lambda url, **kwargs: Connection())
+
+    async def not_canceled():
+        return False
+
+    await realtime_protocol.relay_audio(FakeBrowser("gemini", encoded), {**_route("gemini"), "api_model_name": model},
+        session_id="session", voice="Kore", instructions=None, max_duration_seconds=10, is_canceled=not_canceled)
+    config = upstream.sent[0]["setup"]["generationConfig"]
+    assert config.get("thinkingConfig") == ({"thinkingLevel": level} if level else None)
+
+
 def test_native_cancel_keeps_openai_session_but_closes_gemini_live():
     assert realtime_protocol._client_event({"type": "response.cancel"}, "openai", wire="native") == (
         {"type": "response.cancel"}, 0, False)
@@ -683,7 +706,8 @@ async def test_reasoning_effort_is_configurable_only_where_published_and_reaches
             compat(session, model)
 
 
-@pytest.mark.parametrize("model", ["gemini-3.8-live", "gemini-4-live"])
+@pytest.mark.parametrize("model", ["gemini-3.8-live", "gemini-4-live", "gemini-2.5-flash-native-audio-preview-12-2025",
+                                   "gemini-3.1-flash-live-preview", "gemini-3.8-live-extended-thinking"])
 def test_current_gemini_live_models_are_reserved_conversation_routes(model):
     route = {**_token_route(), **_route("gemini"), "api_model_name": model,
              "input_price_per_token": Decimal("0.00000075"), "output_price_per_token": Decimal("0.0000045")}
