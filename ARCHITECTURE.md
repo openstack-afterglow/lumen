@@ -169,6 +169,8 @@ Backend provenance is explicit: text converter `bifrost` plus pinned core versio
 
 Forward migration028 owns account/credential schema and compatibility reconciliation; published Kubernetes027 and the historical account027 receipt remain immutable. Existing endpoint credentials move only through validated supported-state reconciliation to account credentials, preserving ciphertext/env references/generation, separate billing keys and all durable journals. Account allocations commit atomically with the one customer debit; historical usage remains unattributed. Credential probes are explicit bounded exact-key operations. Settled `/relays` history projects actual transport receipts stored with usage, never current endpoint configuration or reconstructed historical destinations. See [operations](docs/operations.md#private-provider-runtime-and-migration028-cutover) and the [candidate gate list](docs/testing.md#0610-integrated-candidate-required-gates); historical receipts below do not qualify this tree.
 
+The no-store administrator account API derives a masked key hint only from encrypted API-key credentials. The hint is not persisted and does not enter catalogs, runtime references, or usage.
+
 Fresh local qualification: service4,737/SDK143, plugins97+1skip, sandbox33+21skips, Kolla100, complete MariaDB integration445 on canonical11.x and actual10.11.19/live strict utf8mb3 defaults, canonical system31 each arm64/emulated-amd64, eight image executions and pinned Go test/vet passed. Real Uvicorn/worker/SQL/Redis account fixtures passed76 assertions; encrypted PostgreSQL protocol-v2 passed164 with same-thread SDK continuation,16 checkpoints/82 encrypted blobs, exact selected sends and single-debit allocation. [Testing](docs/testing.md#fresh-local-qualification-2026-10-26) records source/image bindings, retained failures and unexercised boundaries. Protected real-backup restore, hosted exact-SHA release checks and production remain separate.
 
 ## Development status
@@ -699,9 +701,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "88a111ae02951799f0dae7638b5dcf114bb347f0e52ffeeb151030c5cacfbbb3",
-  "reviewed_at": "2026-12-14T00:55:53Z",
-  "summary": "docs: 0.6.39 receipt"
+  "source_sha256": "0b9674e2983e9a502063642f2d59b75f354c5e8a2d4ec6ac09e39b2cf0593877",
+  "reviewed_at": "2026-12-14T08:43:44Z",
+  "summary": "Document administrator-only masked provider key hints without changing selection or storage."
 }
 ```
 <!-- architecture-review:end -->

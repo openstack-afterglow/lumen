@@ -1071,6 +1071,11 @@ class ProviderCredentialResponse(BaseModel):
     api_key_configured: bool
     api_key_source: str | None
     api_key_env: str | None
+    key_hint: str | None = Field(
+        default=None,
+        description="Administrator-only masked prefix of the stored API key, if available",
+        json_schema_extra={"readOnly": True},
+    )
     subscription_status: str
     subscription_expires_at: datetime | None
     allowed_model_ids: list[int] | None

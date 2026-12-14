@@ -6,9 +6,10 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from functools import wraps
 
+from cryptography.exceptions import InvalidTag
 from sqlalchemy import case, func, select
 
-from lumen.crypto import encrypt_llm_provider_key
+from lumen.crypto import decrypt_llm_provider_key, encrypt_llm_provider_key
 from lumen.models.chat_db import ChatProviderUsage, ChatUsageLog, LlmProvider, LlmProviderAccount, LlmProviderCredential
 from lumen.services.quota_periods import month_start
 
@@ -38,13 +39,27 @@ def _utc(value):
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
 
 
+def _stored_key_hint(ciphertext: str) -> str | None:
+    try:
+        key = decrypt_llm_provider_key(ciphertext)
+    except (InvalidTag, ValueError):
+        # Unreadable credentials must remain manageable without exposing cipher errors.
+        return None
+    if len(key) <= 4:
+        return None
+    return f"{key[:10 if len(key) >= 16 else 4]}••••••••"
+
+
 def credential_public(credential):
+    """Project credential metadata only for the no-store administrator account API."""
+    source = api_key_source(credential)
     return {"id": credential.id, "account_id": credential.account_id, "name": credential.name,
             "created_at": _utc(credential.created_at),
             "auth_mode": credential.auth_mode, "generation": credential.generation,
             "is_active": credential.is_active, "priority": credential.priority, "weight": credential.weight,
-            "api_key_configured": api_key_source(credential) is not None,
-            "api_key_source": api_key_source(credential), "api_key_env": credential.api_key_env,
+            "api_key_configured": source is not None,
+            "api_key_source": source, "api_key_env": credential.api_key_env,
+            "key_hint": _stored_key_hint(credential.encrypted_api_key) if source == "database" else None,
             "subscription_status": credential.subscription_status,
             "subscription_expires_at": _utc(credential.subscription_expires_at),
             "expires_at": _utc(credential.expires_at), "cooldown_until": _utc(credential.cooldown_until),
