@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.39 — 2026-12-14 (release candidate)
+
+- **채팅 호출 예약액 현실화 / Realistic chat call holds:** 모델 호출마다 잡는 크레딧 예약의 입력 부분이 모델의 최대 입력 길이 전체였다. GPT-6.2/6.3 Astra는 짧은 질문에도 약 37,000 크레딧을 잡아 기본 사용자 월 한도 30,000을 넘었고 운영에서 30일간 성공 0건이었다(`gpt-5.6-sol` 약 26,400, `claude-fable-5` 계열 약 26,400도 한도 근처). 이제 입력 예약은 실제로 보내는 대화를 토큰으로 센 값의 1.5배 + 2,048 토큰(최대 입력 길이 이하)이다. 이미지처럼 토큰 수를 셀 수 없는 입력은 기존처럼 최대 길이로 잡는다. 출력 예약은 기존 채팅 출력 상한 4,096 토큰을 그대로 쓴다.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.38 — 2026-12-13 (deployed to DMS Lab 17:28–17:35 UTC; receipt in docs/testing.md)
 
 - **Gemini Live 실시간 대화 수정 / Gemini Live relay fix:** Gemini Live는 JSON 메시지를 binary WebSocket frame으로 보낸다. Lumen은 text frame만 받아 첫 서버 메시지(`setupComplete`)에서 "realtime frame exceeds limit"로 세션을 끊었다(`gemini-3.8-live`, `gemini-4-live` 모두 운영 키로 재현). 이제 UTF-8 binary frame도 같은 크기 제한으로 받는다.
