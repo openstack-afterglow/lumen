@@ -52,16 +52,17 @@ from .lifecycle import _cancel_requested, _require_owned_running_lease
 from .media import (
     IO_BLOCKED,
     MediaAuthorizationRevoked,
+    MediaDispatchStale,
     authorize_media_in_transaction,
     confirmed_media_rejection,
     image_input_ids,
     lock_media_run_for_io,
     lock_media_source_in_transaction,
     media_io_allowed,
-    prepare_media_dispatch,
     rejection_message,
     require_media_dispatch_fresh,
     validate_batch_media_io_in_transaction,
+    with_fresh_media_dispatch,
 )
 
 _SEGMENT = "image:1"
@@ -345,9 +346,8 @@ async def admit_image_run(request: dict, *, project_id: str, user_id: str, clien
 async def _image_segment_start(run_id: str, *, owner: str, bound: Decimal) -> str:
     """Commit the hold and irrevocable I/O intent before entering provider transport."""
     factory = _factory()
-    approval = await prepare_media_dispatch(factory, run_id, owner=owner, segment_id=_SEGMENT)
 
-    async def transaction():
+    async def transaction(approval):
         async with factory() as session, session.begin():
             await session.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
             await credit.lock_run_payer(session, run_id)
@@ -386,7 +386,7 @@ async def _image_segment_start(run_id: str, *, owner: str, bound: Decimal) -> st
             run.provider_started_at = _now()
             await append_event(session, run, _event(run, "run.stage.changed", {"stage": "model_request"}))
             return "started"
-    return await budgets.retry_deadlocks(transaction)
+    return await with_fresh_media_dispatch(factory, run_id, owner=owner, segment_id=_SEGMENT, operation=transaction)
 
 
 async def _image_checkpoint(run_id: str, *, owner: str, asset_ids: list[str],
@@ -701,6 +701,10 @@ async def _execute_image_run_inner(run_id: str, *, owner: str, payload: dict, ca
     except credit.QuotaExceeded as exc:
         await _finish(run_id, status="failed", message_id=None, owner=owner,
                       error_code=getattr(exc, "code", "quota_exceeded"), safe_message="credit quota is exhausted")
+    except MediaDispatchStale:
+        # Authority was never denied; every bounded attempt timed out before provider I/O.
+        await _finish(run_id, status="failed", message_id=None, owner=owner, error_code="inference_authority_unavailable",
+                      safe_message="image authorization check timed out; retry the request")
     except MediaAuthorizationRevoked:
         # Raised before any reservation or provider I/O committed: definite, not unknown.
         from .execution import logger
