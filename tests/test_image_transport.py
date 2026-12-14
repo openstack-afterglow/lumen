@@ -716,3 +716,27 @@ def test_current_gemini_image_models_offer_only_their_published_sizes(model, siz
     assert image_transport.image_route_ready(route)
     offered = {variant.rsplit(":", 1)[1] for variant in image_transport.available_image_variants(route)}
     assert offered == sizes
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size,accepted", [(6 * 1024 * 1024, True), (21 * 1024 * 1024, False)])
+async def test_gemini_accepts_a_4k_sized_image_up_to_the_generated_asset_limit(monkeypatch, size, accepted):
+    image = _PNG + b"\0" * (size - len(_PNG))
+
+    def handle(request):
+        return httpx.Response(200, json={"status": "completed", "steps": [{"type": "model_output", "content": [
+            {"type": "image", "mime_type": "image/png", "data": base64.b64encode(image).decode()}]}]})
+
+    _mock_provider(monkeypatch, handle)
+    route = _route("gemini", "gemini-3.1-flash-image", {"1024x1024:4k": "0.15"})
+    kwargs = {"prompt": "4K", "size": "1024x1024", "quality": "4k", "n": 1}
+    if accepted:
+        assert len((await image_transport.generate_images(route, **kwargs)).images[0][0]) == size
+    else:
+        with pytest.raises(image_transport.ImageTransportError):
+            await image_transport.generate_images(route, **kwargs)
+
+
+def test_openai_images_keep_the_five_mebibyte_bound():
+    with pytest.raises(image_transport.ImageTransportError):
+        image_transport._decode_image(base64.b64encode(_PNG + b"\0" * (6 * 1024 * 1024)).decode())

@@ -664,3 +664,12 @@ def test_png_overlay_metadata_proves_transparency_and_oriented_dimensions(tmp_pa
     exif[274] = 6
     overlay.save(path, format="PNG", exif=exif)
     assert asset_inspector.inspect(path)["metadata"] == {"width": 2, "height": 4}
+
+
+@pytest.mark.parametrize("media_type,size,allowed", [
+    ("image/jpeg", 6 * 1024 * 1024, True),   # a Gemini 4K JPEG
+    ("image/jpeg", 21 * 1024 * 1024, False),
+    ("text/csv", 6 * 1024 * 1024, False),    # other generated files keep 5 MiB
+])
+def test_generated_size_limit_follows_the_media_type(media_type, size, allowed):
+    assert (size <= assets._generated_limit(media_type)) is allowed

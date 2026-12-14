@@ -240,11 +240,18 @@ async def inspect_file_async(path: Path, *, original_name: str) -> InspectedAsse
     return await asyncio.to_thread(inspect_file, path, original_name=original_name)
 
 
+def _generated_limit(media_type: str) -> int:
+    """Generated audio and raster images use the upload limits (4K images run to about 6 MiB); other files 5 MiB."""
+    if media_type in _AUDIO_MIMES:
+        return _MAX_AUDIO_BYTES
+    return _MAX_IMAGE_BYTES if media_type in _IMAGE_MIMES else _MAX_GENERATED_FILE_BYTES
+
+
 def inspect_generated_file(path: Path, *, original_name: str, media_type: str) -> InspectedAsset:
     """Inspect bounded runtime output before it enters the scanned asset pipeline."""
     size = path.stat().st_size
     normalized_media_type = media_type.strip().lower()
-    if size <= 0 or size > (_MAX_AUDIO_BYTES if normalized_media_type in _AUDIO_MIMES else _MAX_GENERATED_FILE_BYTES):
+    if size <= 0 or size > _generated_limit(normalized_media_type):
         raise AssetError("생성 파일 크기가 제한을 초과했습니다")
     if not _MEDIA_TYPE.fullmatch(normalized_media_type) or normalized_media_type not in _ALLOWED_GENERATED_MIMES:
         raise AssetError("지원하지 않는 생성 파일 형식입니다")
@@ -604,7 +611,7 @@ async def create_generated_asset_bytes(
     run_id: str,
 ) -> dict:
     """Ingest bounded in-memory output from a supported remote tool adapter."""
-    if not data or len(data) > (_MAX_AUDIO_BYTES if media_type in _AUDIO_MIMES else _MAX_GENERATED_FILE_BYTES):
+    if not data or len(data) > _generated_limit(media_type.strip().lower()):
         raise AssetError("생성 파일 크기가 제한을 초과했습니다")
     with tempfile.TemporaryDirectory(prefix="lumen-generated-") as directory:
         path = Path(directory) / "payload"

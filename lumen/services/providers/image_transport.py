@@ -34,6 +34,9 @@ _MAX_IMAGE_BYTES = 5 * 1024 * 1024  # Generated-asset persistence limit.
 _MAX_SOURCE_BYTES = 5 * 1024 * 1024
 _MAX_PROMPT_CHARS = 32000
 _MAX_RESPONSE_BYTES_PER_IMAGE = (_MAX_IMAGE_BYTES * 4 // 3) + 8192
+# Gemini returns one image per call; a 4K JPEG is about 6 MiB. Generated image assets accept up to 20 MiB.
+_MAX_GEMINI_IMAGE_BYTES = 20 * 1024 * 1024
+_MAX_GEMINI_RESPONSE_BYTES = (_MAX_GEMINI_IMAGE_BYTES * 4 // 3) + 8192
 _TIMEOUT = httpx.Timeout(120.0, connect=10.0, read=120.0, write=30.0, pool=10.0)
 # Legacy GPT Image models take presets only; GPT Image 2+ takes custom WxH.
 # gpt-image-1 shut down in October 2026.
@@ -442,20 +445,20 @@ def available_image_options(route: dict) -> dict:
     return options
 
 
-def _decode_base64(encoded: object) -> bytes:
-    if not isinstance(encoded, str) or not encoded or len(encoded) > _MAX_RESPONSE_BYTES_PER_IMAGE:
+def _decode_base64(encoded: object, limit: int = _MAX_IMAGE_BYTES) -> bytes:
+    if not isinstance(encoded, str) or not encoded or len(encoded) > (limit * 4 // 3) + 8192:
         raise ImageTransportError("image provider returned oversized or empty image data")
     try:
         raw = base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise ImageTransportError("image provider returned invalid image data") from exc
-    if not raw or len(raw) > _MAX_IMAGE_BYTES:
+    if not raw or len(raw) > limit:
         raise ImageTransportError("image provider returned oversized or empty image data")
     return raw
 
 
-def _decode_image(encoded: object, mime: str | None = None) -> tuple[bytes, str]:
-    raw = _decode_base64(encoded)
+def _decode_image(encoded: object, mime: str | None = None, limit: int = _MAX_IMAGE_BYTES) -> tuple[bytes, str]:
+    raw = _decode_base64(encoded, limit)
     detected = _image_mime(raw)
     if mime is not None and (mime not in _MIMES or mime != detected):
         raise ImageTransportError("image provider returned an invalid image type")
@@ -463,9 +466,10 @@ def _decode_image(encoded: object, mime: str | None = None) -> tuple[bytes, str]
 
 
 async def _post(url: str, *, headers: dict, count: int, json_body: dict | None = None,
-                form: dict | None = None, files: list[tuple[str, tuple]] | None = None, relay_ref=None, relay_model=None) -> dict:
+                form: dict | None = None, files: list[tuple[str, tuple]] | None = None, relay_ref=None, relay_model=None,
+                per_image_bytes: int = _MAX_RESPONSE_BYTES_PER_IMAGE) -> dict:
     # Streaming avoids buffering an unlimited upstream body in httpx before validation.
-    max_bytes = count * _MAX_RESPONSE_BYTES_PER_IMAGE + 65536
+    max_bytes = count * per_image_bytes + 65536
     try:
         async with (
             httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=False, trust_env=False,
@@ -573,7 +577,7 @@ async def generate_images(
     result = await _post(
         "https://generativelanguage.googleapis.com/v1beta/interactions",
         relay_ref=route.get("provider_auth"), relay_model=model,
-        headers={"x-goog-api-key": api_key}, count=1,
+        headers={"x-goog-api-key": api_key}, count=1, per_image_bytes=_MAX_GEMINI_RESPONSE_BYTES,
         json_body={"model": model, "input": inputs, "response_format": response_format, "store": False},
     )
     if result.get("status") != "completed":
@@ -596,7 +600,7 @@ async def generate_images(
             if content.get("type") == "image":
                 if "uri" in content or "url" in content:
                     raise ImageTransportError("image provider returned a URL instead of inline data")
-                images.append(_decode_image(content.get("data"), content.get("mime_type")))
+                images.append(_decode_image(content.get("data"), content.get("mime_type"), _MAX_GEMINI_IMAGE_BYTES))
     if len(images) != 1:
         raise ImageTransportError("image provider returned an unexpected image count")
     return ImageResult(images, _image_usage(route, result, provider))
