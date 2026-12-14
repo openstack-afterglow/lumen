@@ -38,6 +38,46 @@ async def _pool(provider_db, admin_client, monkeypatch):
     return account_id, first.json()["id"], second.json()["id"]
 
 
+@pytest.mark.parametrize(
+    ("key", "hint"),
+    [
+        ("example-prefix-rest", "example-pr••••••••"),
+        ("exactly-16-chars", "exactly-16••••••••"),
+        ("length-15-chars", "leng••••••••"),
+        ("dumm", None),
+    ],
+)
+async def test_admin_credential_hint_masks_saved_key(provider_db, admin_client, key, hint):
+    add_provider, _, _ = provider_db
+    add_provider(provider_type="openai")
+    path = "/v1/admin/providers/1/accounts/1/credentials"
+    created = await admin_client.post(path, json={"name": "Example", "api_key": key})
+    assert created.status_code == 201
+    assert created.headers["cache-control"] == "no-store"
+    assert created.json()["key_hint"] == hint
+    assert key not in created.text
+    listed = await admin_client.get("/v1/admin/providers/1/accounts")
+    assert listed.status_code == 200
+    assert listed.headers["cache-control"] == "no-store"
+    assert next(row for row in listed.json()[0]["credentials"] if row["id"] == created.json()["id"])["key_hint"] == hint
+    assert key not in listed.text
+
+
+async def test_admin_credential_hint_omits_environment_and_absent_keys(provider_db, admin_client, monkeypatch):
+    add_provider, _, _ = provider_db
+    add_provider(provider_type="openai")
+    monkeypatch.setenv("EXAMPLE_PROVIDER_KEY", "synthetic-environment-value")
+    path = "/v1/admin/providers/1/accounts/1/credentials"
+    for name, fields in (("Absent", {}), ("Environment", {"api_key_env": "EXAMPLE_PROVIDER_KEY"})):
+        response = await admin_client.post(path, json={"name": name, **fields})
+        assert response.status_code == 201
+        assert response.json()["key_hint"] is None
+        assert "synthetic-environment-value" not in response.text
+
+    rejected = await admin_client.post(path, json={"name": "Example", "key_hint": "not writable"})
+    assert rejected.status_code == 422
+
+
 async def test_account_and_credential_created_at_survive_all_public_mutations(provider_db, admin_client, monkeypatch):
     add_provider, _, _ = provider_db
     add_provider(provider_type="anthropic", auth_mode="anthropic_subscription")
@@ -62,6 +102,8 @@ async def test_account_and_credential_created_at_survive_all_public_mutations(pr
     token_edit = await admin_client.put(f"{credential_path}/auth/token", json={"token": "sk-ant-oat-synthetic-test"})
     listed = await admin_client.get(accounts_path)
     assert account_edit.status_code == credential_edit.status_code == token_edit.status_code == listed.status_code == 200
+    assert credential["key_hint"] is None
+    assert token_edit.json()["key_hint"] is None
     saved = next(row for row in listed.json() if row["id"] == account["id"])
     assert saved["created_at"] == account_edit.json()["created_at"] == account["created_at"]
     assert (
