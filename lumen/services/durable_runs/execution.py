@@ -693,7 +693,24 @@ def _provider_credit_bound(
         raise DurableRunError("bounded provider output requires max_tokens")
     if count.tokens is not None and type(limit) is int and count.tokens > limit:
         raise DurableRunError("provider context exceeds frozen input bound")
-    return _bounded_credits(pricing, limit if priced_input else 0, max_tokens if priced_output else 0)
+    return _bounded_credits(pricing, _input_hold_tokens(count, limit) if priced_input else 0,
+                            max_tokens if priced_output else 0)
+
+
+# The input part of a call hold covers the prompt actually sent, not the model's whole context window:
+# a full-window hold (about 37,000 credits for GPT-6.2/6.3 Astra) exceeded the default monthly user limit
+# on every request. The tokenizer count is local, so it is padded for other providers' tokenizers (Claude
+# 4.7+ counts about 30% more) and provider framing. Counts that are not tokenizer-based (images, the
+# character fallback) keep the full window, because a domain charge above its hold fails the run.
+_INPUT_HOLD_FACTOR = Decimal("1.5")
+_INPUT_HOLD_OVERHEAD_TOKENS = 2048
+
+
+def _input_hold_tokens(count: provider_metadata.ContextTokenCount, limit: int) -> int:
+    if count.tokens is None or count.tokenizer is None or count.reason_code != "provider_framing_estimated":
+        return limit
+    padded = int((Decimal(count.tokens) * _INPUT_HOLD_FACTOR).to_integral_value(rounding=ROUND_CEILING))
+    return min(limit, padded + _INPUT_HOLD_OVERHEAD_TOKENS)
 
 
 def _tool_credit_bound(run: ChatRun, name: str) -> Decimal:

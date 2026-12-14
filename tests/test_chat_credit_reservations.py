@@ -370,3 +370,34 @@ def test_credit_hold_covers_rounding_of_all_text_and_modality_categories(monkeyp
 
 
 
+
+
+def _astra_run():
+    # GPT-6.3 Astra: worst input $40/M (12 h cache write), output $60/M, 1,000 credits per USD.
+    return SimpleNamespace(
+        model_name="gpt-6.3-astra",
+        capability_snapshot={"capabilities": {"context_limit": 1_050_000, "max_input_tokens": 922_000}},
+        pricing_snapshot={"input_price_per_token": "0.00004", "output_price_per_token": "0.00006",
+                          "margin_multiplier": "1", "chat_credit_per_usd": "1000"},
+    )
+
+
+def test_input_hold_covers_the_counted_prompt_not_the_whole_context_window():
+    messages = [{"role": "user", "content": "한 문장으로 자기소개해줘."}]
+    bound = _provider_credit_bound(_astra_run(), messages=messages, tool_schemas=[], max_tokens=4096)
+    # Was 922,000 input tokens (36,880 credits plus output) — above the default 30,000 monthly user limit.
+    assert Decimal("245") < bound < Decimal("400")
+
+
+@pytest.mark.parametrize("count", [
+    {"tokens": 10, "measurement": "estimated", "tokenizer": "tiktoken", "reason_code": "image_tokens_estimated"},
+    {"tokens": 10, "measurement": "estimated", "reason_code": "token_counter_failed"},
+    {"tokens": None, "measurement": "unknown", "reason_code": "token_count_unavailable"},
+])
+def test_counts_that_are_not_tokenizer_based_keep_the_full_window(monkeypatch, count):
+    from lumen.services import provider_metadata
+
+    monkeypatch.setattr(provider_metadata, "count_context_tokens",
+                        lambda *_args: provider_metadata.ContextTokenCount(**count))
+    bound = _provider_credit_bound(_astra_run(), messages=[], tool_schemas=[], max_tokens=4096)
+    assert bound == Decimal("922000") * Decimal("0.04") + Decimal("4096") * Decimal("0.06") + Decimal("0.00000050")
