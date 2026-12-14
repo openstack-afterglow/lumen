@@ -196,6 +196,33 @@ async def test_gemini_interactions_parses_completed_inline_speech_only(monkeypat
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("model", ["gemini-2.5-pro-preview-tts", "gemini-3.1-flash-tts-preview"])
+@pytest.mark.parametrize("mime,ok", [("audio/L16;codec=pcm;rate=24000", True), ("audio/l16; rate=16000; channels=1", True),
+                                     ("audio/L16;rate=24000;channels=2", False), ("audio/mpeg", False)])
+async def test_gemini_preview_speech_raw_pcm_is_wrapped_as_wav(monkeypatch, model, mime, ok):
+    pcm = (1234).to_bytes(2, "little", signed=True) * 480
+
+    def handle(request):
+        return httpx.Response(200, json={"status": "completed", "steps": [
+            {"type": "model_output", "content": [{"type": "audio", "mime_type": mime, "data": base64.b64encode(pcm).decode()}]},
+        ]})
+
+    _mock(monkeypatch, handle)
+    route = _route(provider="gemini", model=model, kind="tts", pricing={"audio_output_per_second": "0.001"})
+    if not ok:
+        with pytest.raises(audio_transport.AudioTransportError):
+            await audio_transport.generate_speech(route, text="Read aloud", voice="Kore", format="wav")
+        return
+    result = await audio_transport.generate_speech(route, text="Read aloud", voice="Kore", format="wav")
+    import io
+    import wave
+    with wave.open(io.BytesIO(result.data)) as wav:
+        assert (wav.getnchannels(), wav.getsampwidth(), wav.getframerate()) == (1, 2, 24000 if "24000" in mime else 16000)
+        assert wav.readframes(wav.getnframes()) == pcm
+    assert result.mime_type == "audio/wav"
+
+
+@pytest.mark.asyncio
 async def test_gemini_rejects_uri_and_incomplete_audio(monkeypatch):
     route = _route(provider="gemini", model="gemini-2.5-flash-preview-tts", kind="tts", pricing={"audio_output_per_second": "0.001"})
     responses = [
