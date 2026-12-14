@@ -401,3 +401,13 @@ def test_counts_that_are_not_tokenizer_based_keep_the_full_window(monkeypatch, c
                         lambda *_args: provider_metadata.ContextTokenCount(**count))
     bound = _provider_credit_bound(_astra_run(), messages=[], tool_schemas=[], max_tokens=4096)
     assert bound == Decimal("922000") * Decimal("0.04") + Decimal("4096") * Decimal("0.06") + Decimal("0.00000050")
+
+
+def test_native_web_search_keeps_the_full_window_for_provider_injected_results():
+    run = _astra_run()
+    run.capability_snapshot = {**run.capability_snapshot,
+                               "effective_features": {"web_search": {"enabled": True, "mode": "native", "context_size": "low"}}}
+    run.pricing_snapshot = {**run.pricing_snapshot, "component_prices": {
+        "web_search_request_per_unit": "0", "web_search_context_low_per_unit": "0"}}
+    bound = _provider_credit_bound(run, messages=[{"role": "user", "content": "검색해줘"}], tool_schemas=[], max_tokens=4096)
+    assert bound == Decimal("922000") * Decimal("0.04") + Decimal("4096") * Decimal("0.06") + Decimal("0.00000050")
