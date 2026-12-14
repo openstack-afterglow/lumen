@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.6.42 — 2026-12-14 (release candidate)
+## 0.6.42 — 2026-12-14 (deployed to DMS Lab 11:16–11:24 UTC; receipt in docs/testing.md)
 
 - **Gemini 4K 이미지 / Gemini 4K images:** Gemini 4K 이미지는 JPEG로도 약 6 MiB여서 이미지 응답 제한(5 MiB)과 생성 파일 저장 제한(5 MiB)에 걸려 `gemini-3.1-flash-image`, `gemini-3-pro-image`, `gemini-nano-banana-2.1`의 4K 생성이 공급자 과금 후 `provider_result_unknown`으로 실패했다. Gemini 이미지 응답과 생성 래스터 이미지 저장 한도를 업로드 이미지와 같은 20 MiB로 올렸다. OpenAI 이미지 응답(최대 10장)과 기타 생성 파일은 5 MiB를 유지한다.
 - **DB 영향 / Database impact:** 없음 / None.
