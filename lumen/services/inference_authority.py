@@ -27,6 +27,10 @@ def _dispatch_identity(run: ChatRun) -> tuple:
     )
 
 
+class StaleDispatchApproval(ApiKeyForbidden):
+    """The approval outlived its window; authority itself was not revoked and may be re-read."""
+
+
 @dataclass(frozen=True)
 class DispatchApproval:
     """A process-local approval for one frozen run; never persisted or reused across calls."""
@@ -37,7 +41,7 @@ class DispatchApproval:
 
     def require_fresh(self) -> None:
         if monotonic() >= self.expires_at:
-            raise ApiKeyForbidden("stale inference authorization")
+            raise StaleDispatchApproval("stale inference authorization")
 
     async def check(self, session, run: ChatRun) -> None:
         """Recheck only local identity and current key state under the caller's locks."""

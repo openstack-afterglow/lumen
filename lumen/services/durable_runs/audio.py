@@ -56,15 +56,16 @@ from .lifecycle import _cancel_requested, _require_owned_running_lease
 from .media import (
     IO_BLOCKED,
     MediaAuthorizationRevoked,
+    MediaDispatchStale,
     authorize_media_in_transaction,
     confirmed_media_rejection,
     lock_media_run_for_io,
     lock_media_source_in_transaction,
     media_io_allowed,
-    prepare_media_dispatch,
     rejection_message,
     require_media_dispatch_fresh,
     validate_batch_media_io_in_transaction,
+    with_fresh_media_dispatch,
 )
 
 _MAX_AUDIO_BYTES = 25 * 1024 * 1024
@@ -397,9 +398,7 @@ async def _read_source(asset_id: str, *, user_id: str, project_id: str, expected
 
 
 async def _start(run_id: str, *, owner: str, bound: Decimal, kind: str) -> str:
-    approval = await prepare_media_dispatch(_factory(), run_id, owner=owner, segment_id=f"{kind}:1")
-
-    async def transaction():
+    async def transaction(approval):
         async with _factory()() as session, session.begin():
             await session.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
             await credit.lock_run_payer(session, run_id)
@@ -427,7 +426,7 @@ async def _start(run_id: str, *, owner: str, bound: Decimal, kind: str) -> str:
             run.provider_started_at = _now()
             await append_event(session, run, _event(run, "run.stage.changed", {"stage": "model_request"}))
             return "started"
-    return await budgets.retry_deadlocks(transaction)
+    return await with_fresh_media_dispatch(_factory(), run_id, owner=owner, segment_id=f"{kind}:1", operation=transaction)
 
 
 async def _checkpoint(run_id: str, *, owner: str, kind: str, result: dict | None, usage: dict) -> None:
@@ -630,6 +629,10 @@ async def _execute(run_id: str, *, owner: str, payload: dict, capability_snapsho
     except credit.QuotaExceeded as exc:
         await _finish(run_id, status="failed", message_id=None, owner=owner,
                       error_code=getattr(exc, "code", "quota_exceeded"), safe_message="credit quota is exhausted")
+    except MediaDispatchStale:
+        # Authority was never denied; every bounded attempt timed out before provider I/O.
+        await _finish(run_id, status="failed", message_id=None, owner=owner, error_code="inference_authority_unavailable",
+                      safe_message="audio authorization check timed out; retry the request")
     except MediaAuthorizationRevoked:
         # Raised before any reservation or provider I/O committed: definite, not unknown.
         try:

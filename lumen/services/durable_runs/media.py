@@ -6,8 +6,11 @@ Recheck short-lived authority, key state and source pins before dispatch.
 
 from __future__ import annotations
 
+import logging
 import re
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from time import monotonic
 
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -18,6 +21,7 @@ from lumen.models.chat_runs import ChatRun
 from lumen.services.api_key_store import ApiKeyAuthorityUnavailable, ApiKeyForbidden, authorize_api_key_in_transaction
 from lumen.services.inference_authority import (
     DispatchApproval,
+    StaleDispatchApproval,
     check_dispatch,
     preflight_dispatch,
     read_dispatch_candidate,
@@ -35,10 +39,23 @@ _IMAGE_MIMES = frozenset({"image/png", "image/jpeg", "image/webp"})
 _ACTIVE_ITEM_STATES = ("pending", "queued", "running")
 # Why no new provider I/O may begin; recorded as the canceled run's error_code.
 IO_BLOCKED = frozenset({"canceled", "batch_expired", "batch_inactive"})
+# A locked start that outlives its 5 s approval re-reads authority instead of failing as revoked.
+_DISPATCH_ATTEMPTS = 3
+logger = logging.getLogger(__name__)
 
 
 class MediaAuthorizationRevoked(DurableRunInputError):
     """The accepted credential no longer authorizes this Batch run; raised before any I/O."""
+
+
+class MediaDispatchStale(MediaAuthorizationRevoked):
+    """Every attempt's approval expired before dispatch; authority was never denied. Raised before any I/O."""
+
+
+def _revoked(exc: ApiKeyForbidden) -> MediaAuthorizationRevoked:
+    if isinstance(exc, StaleDispatchApproval):
+        return MediaDispatchStale("media authorization check expired before dispatch")
+    return MediaAuthorizationRevoked("media credential is no longer authorized")
 
 
 async def authorize_media_in_transaction(
@@ -178,7 +195,7 @@ async def validate_batch_media_io_in_transaction(session: AsyncSession, run: Cha
     try:
         verified = await check_dispatch(session, run, approval)
     except ApiKeyForbidden as exc:
-        raise MediaAuthorizationRevoked("media credential is no longer authorized") from exc
+        raise _revoked(exc) from exc
     await _lock_run_configurations(session, run.capability_snapshot, model_name=run.model_name)
     payload = _payload(run)
     source_ids = (image_input_ids(payload) if run.run_kind == "image" else
@@ -193,7 +210,32 @@ def require_media_dispatch_fresh(approval: DispatchApproval) -> None:
     try:
         approval.require_fresh()
     except ApiKeyForbidden as exc:
-        raise MediaAuthorizationRevoked("media credential is no longer authorized") from exc
+        raise _revoked(exc) from exc
+
+
+async def with_fresh_media_dispatch[T](
+    factory, run_id: str, *, owner: str, segment_id: str | None,
+    operation: Callable[[DispatchApproval | None], Awaitable[T]],
+) -> T:
+    """Run a locked pre-I/O transaction under a new approval per attempt.
+
+    The approval window covers the authority read and the lock waits. Concurrent runs of one
+    payer serialize on its pool row, so a wait can outlive the window without any revocation.
+    Only an expired approval is retried: a denied or changed authority still fails at once,
+    and the transaction rolls back before any provider I/O or reservation commits.
+    """
+    for attempt in range(1, _DISPATCH_ATTEMPTS + 1):
+        began = monotonic()
+        approval = await prepare_media_dispatch(factory, run_id, owner=owner, segment_id=segment_id)
+        authorized = monotonic()
+        try:
+            return await budgets.retry_deadlocks(lambda approval=approval: operation(approval))
+        except MediaDispatchStale:
+            logger.warning("media dispatch approval expired run_id=%s attempt=%d authority_seconds=%.2f locked_seconds=%.2f",
+                           run_id, attempt, authorized - began, monotonic() - authorized)
+            if attempt == _DISPATCH_ATTEMPTS:
+                raise
+    raise AssertionError("unreachable")
 
 
 async def media_io_allowed(run_id: str, *, owner: str) -> tuple[str | None, bool]:
@@ -202,9 +244,7 @@ async def media_io_allowed(run_id: str, *, owner: str) -> tuple[str | None, bool
     The provider-start transaction repeats the fence; only Batch runs may read a
     source deleted after its accepted pin.
     """
-    approval = await prepare_media_dispatch(_factory(), run_id, owner=owner)
-
-    async def transaction():
+    async def transaction(approval: DispatchApproval | None):
         async with _factory()() as session, session.begin():
             await session.execute(text("SET TRANSACTION ISOLATION LEVEL READ COMMITTED"))
             run, blocked = await lock_media_run_for_io(session, run_id, owner=owner)
@@ -212,7 +252,7 @@ async def media_io_allowed(run_id: str, *, owner: str) -> tuple[str | None, bool
                 verified = await validate_batch_media_io_in_transaction(session, run, approval)
                 require_media_dispatch_fresh(verified)
             return blocked, run.batch_id is not None
-    return await budgets.retry_deadlocks(transaction)
+    return await with_fresh_media_dispatch(_factory(), run_id, owner=owner, segment_id=None, operation=transaction)
 
 
 def confirmed_media_rejection(exc: BaseException) -> int | None:

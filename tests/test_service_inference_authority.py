@@ -899,3 +899,37 @@ def test_real_catalog_sonar_route_retains_intrinsic_search_scope(search_override
     chat_admission._require_native_admission_scopes(
         principal(key=True, scopes=("native:runs:write", "native:tools:execute")), features, **admission,
     )
+
+
+@pytest.mark.asyncio
+async def test_expired_media_approval_rereads_authority_but_revocation_fails_at_once(monkeypatch):
+    from lumen.services.durable_runs import media as media_runs
+
+    approvals = []
+
+    async def prepare(_factory, _run_id, *, owner, segment_id):
+        approval = inference_authority.DispatchApproval(("run",), (), expires_at=0 if not approvals else 10**12)
+        approvals.append(approval)
+        return approval
+
+    monkeypatch.setattr(media_runs, "prepare_media_dispatch", prepare)
+
+    async def locked_start(approval):
+        media_runs.require_media_dispatch_fresh(approval)  # the first approval aged out during lock waits
+        return "started"
+
+    assert await media_runs.with_fresh_media_dispatch(None, "run", owner="w", segment_id="image:1", operation=locked_start) == "started"
+    assert len(approvals) == 2
+
+    approvals.clear()
+    monkeypatch.setattr(media_runs, "prepare_media_dispatch", AsyncMock(return_value=inference_authority.DispatchApproval(("run",), (), expires_at=0)))
+    with pytest.raises(media_runs.MediaDispatchStale):
+        await media_runs.with_fresh_media_dispatch(None, "run", owner="w", segment_id="image:1", operation=locked_start)
+    assert media_runs.prepare_media_dispatch.await_count == media_runs._DISPATCH_ATTEMPTS
+
+    revoked = AsyncMock(side_effect=media_runs.MediaAuthorizationRevoked("media credential is no longer authorized"))
+    monkeypatch.setattr(media_runs, "prepare_media_dispatch", AsyncMock(return_value=None))
+    with pytest.raises(media_runs.MediaAuthorizationRevoked) as raised:
+        await media_runs.with_fresh_media_dispatch(None, "run", owner="w", segment_id="image:1", operation=revoked)
+    assert not isinstance(raised.value, media_runs.MediaDispatchStale)
+    revoked.assert_awaited_once()
