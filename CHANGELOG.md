@@ -2,13 +2,13 @@
 
 ## Unreleased
 
-## 0.6.41 — 2026-12-14 (release candidate)
+## 0.6.41 — 2026-12-14 (deployed to DMS Lab 09:45–09:52 UTC; receipt in docs/testing.md)
 
 - **API 키 앞부분 표시 / Masked key hints:** 관리자 provider 계정의 인증 정보 응답에 `key_hint`(키 앞 최대 10자 + 마스킹)를 추가했다. 관리자 응답에만 있고 전체 키는 반환·기록하지 않는다.
 - **Gemini 이미지 모델 / Gemini image models:** `gemini-3.1-flash-lite-image`(1K만), `gemini-nano-banana-2.1`, `gemini-nano-banana-3`(1K/2K/4K)을 이미지 생성 direct transport에 추가했다(운영 키로 생성 확인).
 - **DB 영향 / Database impact:** 없음 / None.
 
-## 0.6.40 — 2026-12-14 (release candidate)
+## 0.6.40 — 2026-12-14 (published; deployed only as part of 0.6.41)
 
 - **공급자 검색 사용 시 입력 예약 유지 / Full input hold with provider-side search:** 0.6.39의 대화 토큰 기반 입력 예약은 Lumen이 보내는 토큰만 센다. 공급자 내장 웹 검색(native web search)은 검색 결과를 같은 호출의 입력 토큰으로 과금하므로, 이 경우에는 다시 모델 최대 입력 길이로 예약한다. 도메인 결제 실행이 예약 초과로 실패하지 않게 하기 위한 것이다.
 - **DB 영향 / Database impact:** 없음 / None.
