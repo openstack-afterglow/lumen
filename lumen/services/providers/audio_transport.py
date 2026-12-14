@@ -10,6 +10,7 @@ import base64
 import binascii
 import json
 import math
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
@@ -61,6 +62,7 @@ _GEMINI_STT_MODELS = frozenset({
 })
 _GEMINI_TTS_MODELS = frozenset({
     "gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts", "gemini-3.8-flash-tts", "gemini-3.8-flash-lite-tts",
+    "gemini-3.1-flash-tts-preview",
 })
 _OPENAI_VOICES = frozenset({
     "alloy", "ash", "ballad", "coral", "echo", "fable", "onyx", "nova",
@@ -323,8 +325,34 @@ def _output_audio(data: bytes, format: str) -> tuple[bytes, str]:
     return data, mime
 
 
+_PCM_MIME = re.compile(r"audio/(?:l16|pcm)((?:\s*;\s*[a-z]+=[a-z0-9]+)*)", re.IGNORECASE)
+
+
+def _pcm_rate(mime: object) -> int | None:
+    """Sample rate of a mono 16-bit PCM MIME such as ``audio/L16;codec=pcm;rate=24000``."""
+    match = _PCM_MIME.fullmatch(mime) if isinstance(mime, str) else None
+    if match is None:
+        return None
+    params = dict(part.strip().lower().split("=", 1) for part in match.group(1).split(";") if "=" in part)
+    rate, channels = params.get("rate", "24000"), params.get("channels", "1")
+    if not rate.isdigit() or not 8000 <= int(rate) <= 48000 or channels != "1":
+        return None
+    return int(rate)
+
+
+def _pcm_wav(pcm: bytes, rate: int) -> bytes:
+    """Little-endian mono 16-bit PCM (Gemini preview speech) in a RIFF/WAVE container."""
+    header = (b"RIFF" + (36 + len(pcm)).to_bytes(4, "little") + b"WAVEfmt " + (16).to_bytes(4, "little")
+              + (1).to_bytes(2, "little") + (1).to_bytes(2, "little") + rate.to_bytes(4, "little")
+              + (rate * 2).to_bytes(4, "little") + (2).to_bytes(2, "little") + (16).to_bytes(2, "little")
+              + b"data" + len(pcm).to_bytes(4, "little"))
+    return header + pcm
+
+
 def _decode_audio(encoded: object, format: str, mime: object = None) -> tuple[bytes, str]:
-    if mime is not None and mime != _OUTPUT_FORMATS[format]:
+    # Gemini preview speech models answer with raw PCM instead of WAV; wrap it for wav output.
+    pcm_rate = _pcm_rate(mime) if format == "wav" else None
+    if mime is not None and mime != _OUTPUT_FORMATS[format] and pcm_rate is None:
         raise AudioTransportError("audio provider returned an unexpected audio type")
     if not isinstance(encoded, str) or not encoded or len(encoded) > (_MAX_OUTPUT_BYTES * 4 // 3) + 8:
         raise AudioTransportError("audio provider returned invalid or oversized inline audio")
@@ -332,6 +360,10 @@ def _decode_audio(encoded: object, format: str, mime: object = None) -> tuple[by
         data = base64.b64decode(encoded, validate=True)
     except (binascii.Error, ValueError) as exc:
         raise AudioTransportError("audio provider returned invalid inline audio") from exc
+    if pcm_rate is not None:
+        if not data or len(data) % 2:
+            raise AudioTransportError("audio provider returned invalid or oversized audio")
+        data = _pcm_wav(data, pcm_rate)
     return _output_audio(data, format)
 
 

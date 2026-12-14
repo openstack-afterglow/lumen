@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.45 — 2026-12-14 (release candidate)
+
+- **Gemini 미리보기 TTS / Gemini preview TTS:** `gemini-2.5-flash-preview-tts`, `gemini-2.5-pro-preview-tts`, `gemini-3.1-flash-tts-preview`는 WAV 대신 원시 PCM(`audio/L16;rate=24000`)을 돌려줘 `unexpected audio type`으로 실패했다(공급자 과금 후 `provider_result_unknown`). 모노 16비트 PCM을 WAV 헤더로 감싸 반환하고, `gemini-3.1-flash-tts-preview`를 TTS 허용 목록에 추가했다. 다채널이나 다른 형식은 계속 거부한다.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.44 — 2026-12-14 (release candidate)
 
 - **Gemini Live 모델 추가 / More Gemini Live models:** realtime 허용 목록에 `gemini-2.5-flash-native-audio-preview-12-2025`, `gemini-3.1-flash-live-preview`, `gemini-3.8-live-extended-thinking`을 추가했다. 세 모델 모두 운영 Gemini 키로 Live API setup이 성공하는 것을 확인했다. `gemini-3.8-live-extended-thinking`은 thinking level 없이 setup하면 거부되므로 `thinkingConfig.thinkingLevel=medium`을 보낸다. `gemini-robotics-er-2-streaming-preview`와 `gemini-3.5-transcribe-live`는 오디오 응답을 지원하지 않아 제외했다.
