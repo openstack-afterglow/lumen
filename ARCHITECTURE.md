@@ -702,8 +702,8 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 {
   "schema_version": 1,
   "source_sha256": "54be9fbaf43c912df9635f36ac63147464f7b7f0e50e2ecb2448517bda0a0741",
-  "reviewed_at": "2026-12-14T09:14:57Z",
-  "summary": "0.6.41: masked key hints, Gemini image models"
+  "reviewed_at": "2026-12-14T09:54:29Z",
+  "summary": "docs: 0.6.41 receipt"
 }
 ```
 <!-- architecture-review:end -->
