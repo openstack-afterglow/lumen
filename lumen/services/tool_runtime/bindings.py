@@ -233,6 +233,12 @@ def _grant_bindings(snapshot, principal, *, multi: bool) -> list[ToolBinding]:
                     model_content=content,
                     display=[ToolTextPart(text=content)],
                 )
+            except mcp_ledger.McpToolRefused as exc:
+                return V2ToolExecutionResult(
+                    status="failed",
+                    model_content=f"The cloud tool refused the request: {exc}",
+                    error_code="cloud_tool_refused",
+                )
             except Exception:
                 logger.warning("Lumen cloud registry call failed tool=%s", registry_entry.name, exc_info=True)
                 return V2ToolExecutionResult(

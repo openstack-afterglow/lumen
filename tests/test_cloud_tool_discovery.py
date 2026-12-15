@@ -52,6 +52,7 @@ def bridge(monkeypatch):
         previews=[],
         reject_execute=False,
         execute_failure_status=403,
+        execute_failure_detail=None,
     )
 
     def handle(request):
@@ -90,7 +91,8 @@ def bridge(monkeypatch):
         assert request.url.path.endswith("/execute")
         if (state.reject_execute or payload["snapshot"] != state.snapshot
                 or payload["name"] not in {entry["name"] for entry in state.entries}):
-            return httpx.Response(state.execute_failure_status, json={"detail": "selection unavailable"})
+            detail = state.execute_failure_detail or "selection unavailable"
+            return httpx.Response(state.execute_failure_status, json={"detail": detail})
         state.invocations.append(payload)
         return httpx.Response(200, json={"tool": payload["name"], "fixture": "read-result"})
 
@@ -626,3 +628,27 @@ def test_catalog_search_ranks_the_named_resource_and_action_first(query, best):
 def test_catalog_search_verbs_alone_match_nothing():
     tool = _catalog_binding("afterglow_vm_list", "List Nova servers in the current project.")
     assert bindings._catalog_score(tool, "조회") == 0
+
+
+@pytest.mark.parametrize(
+    ("status", "detail", "refused"),
+    [
+        (400, {"code": "mcp_tool_refused", "message": "Volume is attached to a server; detach it first."}, True),
+        (400, {"code": "something_else", "message": "synthetic"}, False),
+        (422, {"code": "mcp_tool_refused", "message": "synthetic"}, False),
+    ],
+)
+async def test_a_cloud_tool_refusal_reaches_the_model_with_its_reason(bridge, status, detail, refused):
+    ctx = await _admitted_context(2)
+    _, target = await _search(ctx, "컴퓨트 조회", 2)
+    bridge.reject_execute = True
+    bridge.execute_failure_status = status
+    bridge.execute_failure_detail = detail
+    result = await target["afterglow_vm_list"].execute({}, ctx)
+    assert result.status == "failed"
+    if refused:
+        assert result.error_code == "cloud_tool_refused"
+        assert "Volume is attached to a server; detach it first." in result.model_content
+    else:
+        assert result.error_code == "cloud_control_unavailable"
+        assert "synthetic" not in result.model_content

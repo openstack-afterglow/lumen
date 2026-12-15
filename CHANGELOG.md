@@ -5,6 +5,7 @@
 ## 0.6.47 — 2026-12-15
 
 - **클라우드 도구 검색 순위 / Cloud tool search ranking:** `list_available_tools`는 일치하는 도구를 registry 순서대로 최대 8개까지 잘라 돌려줬다. 그래서 "인스턴스 조회"에 `afterglow_vm_create`·`vm_interface_attach` 같은 도구가 먼저 걸리고 `afterglow_vm_list`·`vm_get`은 빠져, 모델이 "인스턴스는 개수만 볼 수 있다"처럼 잘못 판단했다. 이제 도구 이름이 질의와 맞는 정도(이름 3점, 설명 1점, 전체 문구 일치 10점)로 정렬하고, 더 많은 도구가 맞으면 `more_matches`와 더 좁혀 검색하라는 `hint`를 함께 돌려준다. "조회·삭제·만들기" 같은 동사는 순위만 올리고 단독으로는 아무 도구도 고르지 않는다. 라우터·플로팅 IP·보안 그룹·스냅샷·백업·이미지·오브젝트·파일 공유·스택·로드밸런서·DNS 레코드·프로젝트 구성원·역할 등 한국어 별칭을 추가했다. 권한·노출 대상은 바뀌지 않았다. / The tool catalogue now ranks matches by name/description relevance instead of truncating in registry order, reports `more_matches` with a narrowing hint, treats verbs as ranking-only terms, and adds Korean aliases for routers, floating IPs, security groups, snapshots, backups, images, object storage, file shares, stacks, load balancers, DNS records and Keystone members/roles. Eligibility and authorization are unchanged.
+- **클라우드 도구 거절 사유 / Cloud tool refusal reasons:** Afterglow가 도구 자체의 거절(예: 연결된 인터페이스가 남은 라우터 삭제, Waygate 관리 자원 변경)을 400 `mcp_tool_refused`로 돌려주면, 모델에게 "Cloud control-plane call was denied or is unavailable" 대신 그 사유를 `cloud_tool_refused`로 전달한다. 다른 상태 코드와 형식은 이전처럼 일반 실패로 처리한다. / A 400 `mcp_tool_refused` from Afterglow now reaches the model with its reason (`cloud_tool_refused`) instead of the generic control-plane failure.
 - **DB 영향 / Database impact:** 없음 / None.
 
 ## 0.6.46 — 2026-12-15 (deployed to DMS Lab 2026-12-15 15:48–15:55 UTC; receipt in docs/testing.md)

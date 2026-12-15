@@ -701,9 +701,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "614e4f6dc4bfcdb961336ba0173092f8f61798bbd10dde47ce1ce668eee3a1c8",
-  "reviewed_at": "2026-12-15T18:00:54Z",
-  "summary": "0.6.47: rank cloud tool catalogue search"
+  "source_sha256": "eca198b09bb01f7b83d9bf17ffbe47c117412d859826667e81de21c6dc802881",
+  "reviewed_at": "2026-12-15T18:12:17Z",
+  "summary": "0.6.47: cloud tool refusal reasons"
 }
 ```
 <!-- architecture-review:end -->
