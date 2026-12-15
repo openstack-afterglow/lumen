@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.6.46 — 2026-12-15 (release candidate)
+## 0.6.46 — 2026-12-15 (deployed to DMS Lab 2026-12-15 15:48–15:55 UTC; receipt in docs/testing.md)
 
 - **채팅 첫 화면 묶음 조회 / Chat first-paint bundle:** `GET /v1/bootstrap`이 채팅 첫 화면 조회 6개(`/v1/chat/models`, `/v1/conversations`, `/v1/runs?active=true`, `/v1/usage`, `/v1/agents`, `/v1/workspaces`)를 한 번의 인증으로 돌려준다. 각 항목은 원래 경로와 같은 권한 검사·응답 모양의 `{"status": 200, "body": ...}`이거나, 원래 경로가 거부한 상태 코드만 담은 `{"status": <code>}`다. 이전에는 6개 요청이 동시에 각각 Keystone 토큰 검증과 프로젝트 권한 조회를 하며 서로를 느리게 했다. / `GET /v1/bootstrap` returns the six chat first-paint reads under one authentication; each section is the route's own response, or only its refusal status so the browser can re-read that route.
 - **DB 영향 / Database impact:** 없음 / None.
