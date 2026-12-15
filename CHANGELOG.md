@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.46 — 2026-12-15 (release candidate)
+
+- **채팅 첫 화면 묶음 조회 / Chat first-paint bundle:** `GET /v1/bootstrap`이 채팅 첫 화면 조회 6개(`/v1/chat/models`, `/v1/conversations`, `/v1/runs?active=true`, `/v1/usage`, `/v1/agents`, `/v1/workspaces`)를 한 번의 인증으로 돌려준다. 각 항목은 원래 경로와 같은 권한 검사·응답 모양의 `{"status": 200, "body": ...}`이거나, 원래 경로가 거부한 상태 코드만 담은 `{"status": <code>}`다. 이전에는 6개 요청이 동시에 각각 Keystone 토큰 검증과 프로젝트 권한 조회를 하며 서로를 느리게 했다. / `GET /v1/bootstrap` returns the six chat first-paint reads under one authentication; each section is the route's own response, or only its refusal status so the browser can re-read that route.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.45 — 2026-12-14 (deployed to DMS Lab 2026-12-14 19:47–19:54 UTC; receipt in docs/testing.md)
 
 - **Gemini 미리보기 TTS / Gemini preview TTS:** `gemini-2.5-flash-preview-tts`, `gemini-2.5-pro-preview-tts`, `gemini-3.1-flash-tts-preview`는 WAV 대신 원시 PCM(`audio/L16;rate=24000`)을 돌려줘 `unexpected audio type`으로 실패했다(공급자 과금 후 `provider_result_unknown`). 모노 16비트 PCM을 WAV 헤더로 감싸 반환하고, `gemini-3.1-flash-tts-preview`를 TTS 허용 목록에 추가했다. 다채널이나 다른 형식은 계속 거부한다.

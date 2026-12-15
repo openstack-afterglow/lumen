@@ -4,6 +4,7 @@
 """
 
 _ROUTERS = {
+    "chat_bootstrap_router": ".bootstrap",
     "chat_usage_router": ".usage",
     "chat_stats_router": ".stats",
     "chat_quotas_router": ".quotas",
