@@ -328,38 +328,103 @@ _CATALOG_CAPABILITY_ALIASES = (
     ("컴퓨팅", ("compute", "nova", "vm", "server", "servers", "instance", "instances")),
     ("가상머신", ("vm", "nova", "server", "servers", "instance", "instances")),
     ("인스턴스", ("vm", "nova", "server", "servers", "instance", "instances")),
-    ("생성", ("create",)),
-    ("만들", ("create",)),
+    ("서버", ("vm", "nova", "server", "servers")),
+    ("콘솔", ("console", "log")),
+    ("리사이즈", ("resize",)),
+    ("플레이버", ("flavor", "flavors")),
+    ("키페어", ("keypair", "keypairs")),
+    ("이미지", ("image", "images", "glance")),
     ("스토리지", ("storage", "cinder", "volume", "volumes", "swift", "manila")),
     ("볼륨", ("volume", "volumes", "cinder")),
+    ("스냅샷", ("snapshot", "snapshots")),
+    ("백업", ("backup", "backups")),
     ("네트워크", ("network", "networks", "neutron", "subnet", "subnets")),
+    ("서브넷", ("subnet", "subnets", "neutron")),
+    ("포트", ("port", "ports", "neutron")),
+    ("라우터", ("router", "routers", "neutron")),
+    ("플로팅", ("floating", "ip", "neutron")),
+    ("유동", ("floating", "ip", "neutron")),
+    ("공인", ("floating", "ip")),
+    ("보안", ("security", "group", "rule")),
+    ("규칙", ("rule", "rules")),
+    ("오브젝트", ("object", "storage", "swift", "container")),
+    ("버킷", ("object", "storage", "swift", "container")),
+    ("파일", ("file", "storage", "manila", "share")),
+    ("공유", ("share", "manila")),
+    ("스택", ("stack", "orchestration", "heat")),
+    ("오케스트레이션", ("stack", "orchestration", "heat")),
+    ("로드밸런서", ("load", "balancer", "octavia", "listener", "pool")),
+    ("로드 밸런서", ("load", "balancer", "octavia", "listener", "pool")),
+    ("부하분산", ("load", "balancer", "octavia")),
+    ("리스너", ("listener", "load", "balancer")),
+    ("멤버", ("member",)),
+    ("레코드", ("recordset", "dns", "designate")),
+    ("도메인", ("dns", "zone", "designate")),
+    ("프로젝트", ("identity", "project", "keystone")),
+    ("사용자", ("identity", "user", "keystone")),
+    ("구성원", ("identity", "member", "keystone")),
+    ("역할", ("identity", "role", "keystone")),
+    ("자격 증명", ("application", "credential")),
+    ("쿼터", ("quota",)),
+    ("할당량", ("quota",)),
+    ("시크릿", ("key", "manager", "secret", "barbican")),
+    ("데이터베이스", ("database", "trove")),
+)
+# Verbs only order results: "조회" alone must not make every list tool relevant.
+_CATALOG_ACTION_ALIASES = (
+    ("생성", ("create",)),
+    ("만들", ("create",)),
+    ("추가", ("create", "add")),
+    ("삭제", ("delete", "remove")),
+    ("지워", ("delete", "remove")),
+    ("제거", ("delete", "remove")),
+    ("수정", ("update",)),
+    ("변경", ("update",)),
+    ("조회", ("list", "get")),
+    ("목록", ("list",)),
+    ("상세", ("get",)),
+    ("요약", ("list", "overview")),
+    ("읽기", ("list", "get")),
+    ("연결", ("attach", "associate", "interface")),
+    ("해제", ("detach", "disassociate", "remove")),
+    ("시작", ("action", "start")),
+    ("중지", ("action", "stop")),
+    ("재부팅", ("action", "reboot")),
+)
+_CATALOG_ACTION_TERMS = frozenset(
+    {"list", "get", "create", "add", "delete", "remove", "update", "attach", "detach", "associate", "disassociate"}
+    | {"action", "start", "stop", "reboot", "overview", "interface", "set"}
 )
 
 
 def _catalog_terms(value: str) -> set[str]:
     # Split provider names too; Korean capability stems tolerate grammatical particles.
     terms = set(_CATALOG_TERM_RE.findall(value.replace("_", " ")))
-    for stem, aliases in _CATALOG_CAPABILITY_ALIASES:
+    for stem, aliases in (*_CATALOG_CAPABILITY_ALIASES, *_CATALOG_ACTION_ALIASES):
         if stem in value:
             terms.update(aliases)
     return terms
 
 
-def _catalog_matches(binding: ToolBinding, query: str) -> bool:
+def _catalog_score(binding: ToolBinding, query: str) -> int:
+    """Relevance of one tool to a capability query; 0 means unrelated.
+
+    A tool's own name outweighs its description, so "인스턴스 조회" ranks the instance list
+    above every tool that merely mentions servers, and results are not cut in registry order.
+    """
+    definition = binding.definition
     searchable = " ".join(
-        (
-            binding.definition.name,
-            binding.definition.description,
-            binding.definition.source,
-            binding.definition.activity_category,
-        )
+        (definition.name, definition.description, definition.source, definition.activity_category)
     ).casefold()
     query = query.casefold()
     if query in searchable:
-        return True
+        return 10 + 3 * len(_catalog_terms(query) & _catalog_terms(definition.name.casefold()))
     query_terms = _catalog_terms(query)
     searchable_terms = _catalog_terms(searchable)
-    return bool(query_terms & searchable_terms)
+    if not (query_terms - _CATALOG_ACTION_TERMS) & searchable_terms:
+        return 0
+    name_hits = len(query_terms & _catalog_terms(definition.name.casefold()))
+    return 3 * name_hits + len(query_terms & searchable_terms)
 
 
 async def _search_and_load_bindings(
@@ -405,17 +470,19 @@ async def _search_and_load_bindings(
     )
     session.deferred_bindings = deferred
     category_needle = category.strip().casefold() if isinstance(category, str) and category.strip() else None
-    selected = [
-        binding
-        for binding in deferred.values()
+    scored = [
+        (score, index, binding)
+        for index, binding in enumerate(deferred.values())
         if (include_managed or binding.definition.source != "mcp" or binding.definition.effect == "read")
-        and _catalog_matches(binding, query)
         and (
             category_needle is None
             or category_needle in binding.definition.activity_category.casefold()
             or category_needle in binding.definition.source.casefold()
         )
-    ][:maximum]
+        and (score := _catalog_score(binding, query)) > 0
+    ]
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    selected = [binding for _, _, binding in scored[:maximum]]
     for binding in selected:
         target_bindings[binding.definition.name] = binding
         session.loaded_names.add(binding.definition.name)
@@ -429,7 +496,18 @@ async def _search_and_load_bindings(
         for binding in selected
     ]
     payload: dict[str, object] = {"loaded_tools": [item["name"] for item in catalog], "tools": catalog}
-    if _catalog_terms(query.casefold()) & {"cloud", "nova", "vm", "instance", "instances", "cinder", "neutron"}:
+    if len(scored) > len(selected):
+        payload["more_matches"] = len(scored) - len(selected)
+        payload["hint"] = "More tools match. Search again with a narrower resource and action, e.g. 'router create'."
+    if any(binding.definition.source == "managed" for binding in selected) or _catalog_terms(query.casefold()) & {
+        "cloud",
+        "nova",
+        "vm",
+        "instance",
+        "instances",
+        "cinder",
+        "neutron",
+    }:
         managed_mutation_eligible = any(
             binding.definition.source == "managed" and binding.definition.effect == "external_mutation"
             for binding in deferred.values()
@@ -552,8 +630,10 @@ async def v2_tool_bindings(
     for custom in await _load_custom(ctx):
         # Domain HTTP tools are explicit, on-demand and use the v2 approval boundary for mutations.
         if (
-            custom.get("scope") == "domain" and extension_load_policy is not None
-            and not include_managed and custom.get("effect") != "read"
+            custom.get("scope") == "domain"
+            and extension_load_policy is not None
+            and not include_managed
+            and custom.get("effect") != "read"
         ):
             continue
         if extension_load_policy is not None and custom.get("load_policy") != extension_load_policy:

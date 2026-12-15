@@ -587,3 +587,42 @@ async def test_vm_creation_chat_requires_exact_human_approval(
         assert mutations[0]["arguments"] == arguments
         assert mutations[0]["snapshot"] == ctx.lumen_snapshot[0]
         assert mutations[0]["idempotency_key"]
+
+
+def _catalog_binding(name, description):
+    return SimpleNamespace(
+        definition=SimpleNamespace(name=name, description=description, source="managed", activity_category="Lumen")
+    )
+
+
+@pytest.mark.parametrize(
+    ("query", "best"),
+    [
+        ("인스턴스 조회", "afterglow_vm_list"),
+        ("인스턴스 삭제", "afterglow_vm_delete"),
+        ("라우터 만들어줘", "afterglow_router_create"),
+        ("플로팅 IP 연결", "afterglow_floating_ip_associate"),
+        ("로드밸런서 목록", "afterglow_load_balancer_list"),
+    ],
+)
+def test_catalog_search_ranks_the_named_resource_and_action_first(query, best):
+    # Registry order puts creation before reads; ranking, not order, must pick the tool.
+    tools = [
+        _catalog_binding("afterglow_vm_create", "Create one Nova server."),
+        _catalog_binding("afterglow_vm_interface_attach", "Attach a Neutron port to one Nova server."),
+        _catalog_binding("afterglow_vm_delete", "Delete one Nova server."),
+        _catalog_binding("afterglow_vm_list", "List Nova servers in the current project."),
+        _catalog_binding("afterglow_router_list", "List Neutron routers."),
+        _catalog_binding("afterglow_router_create", "Create one Neutron router."),
+        _catalog_binding("afterglow_floating_ip_create", "Allocate one Neutron floating IP."),
+        _catalog_binding("afterglow_floating_ip_associate", "Associate a Neutron floating IP with a port."),
+        _catalog_binding("afterglow_load_balancer_create", "Create one Octavia load balancer."),
+        _catalog_binding("afterglow_load_balancer_list", "List Octavia load balancers."),
+    ]
+    ranked = sorted(tools, key=lambda tool: -bindings._catalog_score(tool, query))
+    assert ranked[0].definition.name == best
+
+
+def test_catalog_search_verbs_alone_match_nothing():
+    tool = _catalog_binding("afterglow_vm_list", "List Nova servers in the current project.")
+    assert bindings._catalog_score(tool, "조회") == 0

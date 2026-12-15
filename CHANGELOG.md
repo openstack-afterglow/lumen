@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.47 — 2026-12-15
+
+- **클라우드 도구 검색 순위 / Cloud tool search ranking:** `list_available_tools`는 일치하는 도구를 registry 순서대로 최대 8개까지 잘라 돌려줬다. 그래서 "인스턴스 조회"에 `afterglow_vm_create`·`vm_interface_attach` 같은 도구가 먼저 걸리고 `afterglow_vm_list`·`vm_get`은 빠져, 모델이 "인스턴스는 개수만 볼 수 있다"처럼 잘못 판단했다. 이제 도구 이름이 질의와 맞는 정도(이름 3점, 설명 1점, 전체 문구 일치 10점)로 정렬하고, 더 많은 도구가 맞으면 `more_matches`와 더 좁혀 검색하라는 `hint`를 함께 돌려준다. "조회·삭제·만들기" 같은 동사는 순위만 올리고 단독으로는 아무 도구도 고르지 않는다. 라우터·플로팅 IP·보안 그룹·스냅샷·백업·이미지·오브젝트·파일 공유·스택·로드밸런서·DNS 레코드·프로젝트 구성원·역할 등 한국어 별칭을 추가했다. 권한·노출 대상은 바뀌지 않았다. / The tool catalogue now ranks matches by name/description relevance instead of truncating in registry order, reports `more_matches` with a narrowing hint, treats verbs as ranking-only terms, and adds Korean aliases for routers, floating IPs, security groups, snapshots, backups, images, object storage, file shares, stacks, load balancers, DNS records and Keystone members/roles. Eligibility and authorization are unchanged.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.46 — 2026-12-15 (deployed to DMS Lab 2026-12-15 15:48–15:55 UTC; receipt in docs/testing.md)
 
 - **채팅 첫 화면 묶음 조회 / Chat first-paint bundle:** `GET /v1/bootstrap`이 채팅 첫 화면 조회 6개(`/v1/chat/models`, `/v1/conversations`, `/v1/runs?active=true`, `/v1/usage`, `/v1/agents`, `/v1/workspaces`)를 한 번의 인증으로 돌려준다. 각 항목은 원래 경로와 같은 권한 검사·응답 모양의 `{"status": 200, "body": ...}`이거나, 원래 경로가 거부한 상태 코드만 담은 `{"status": <code>}`다. 이전에는 6개 요청이 동시에 각각 Keystone 토큰 검증과 프로젝트 권한 조회를 하며 서로를 느리게 했다. / `GET /v1/bootstrap` returns the six chat first-paint reads under one authentication; each section is the route's own response, or only its refusal status so the browser can re-read that route.
