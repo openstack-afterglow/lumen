@@ -702,8 +702,8 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 {
   "schema_version": 1,
   "source_sha256": "c2bf532254da03780c0ba68817198cec8ebf945690cd1db67dac012253b51991",
-  "reviewed_at": "2026-12-15T14:36:09Z",
-  "summary": "chat bootstrap 0.6.46"
+  "reviewed_at": "2026-12-15T16:15:12Z",
+  "summary": "docs: 0.6.46 receipt"
 }
 ```
 <!-- architecture-review:end -->
