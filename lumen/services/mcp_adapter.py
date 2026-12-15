@@ -43,6 +43,22 @@ class McpInvocationError(RuntimeError):
     """The remote control plane rejected or could not complete an invocation."""
 
 
+class McpToolRefused(RuntimeError):
+    """The cloud tool itself refused the request; ``str()`` is Afterglow's fixed, non-secret reason."""
+
+
+def _tool_refusal(response: httpx.Response) -> str | None:
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        return None
+    if isinstance(detail, dict) and detail.get("code") == "mcp_tool_refused":
+        message = detail.get("message")
+        if isinstance(message, str) and message.strip():
+            return message.strip()[:500]
+    return None
+
+
 @dataclass(frozen=True)
 class LumenSnapshot:
     user_id: str
@@ -184,6 +200,8 @@ async def _bridge_post(path: str, payload: dict[str, Any]) -> dict[str, Any]:
             )
     except (httpx.HTTPError, ValueError) as exc:
         raise McpLumenAuthorityError("Lumen MCP control plane is unavailable") from exc
+    if response.status_code == 400 and (reason := _tool_refusal(response)) is not None:
+        raise McpToolRefused(reason)
     if response.status_code in {401, 403, 404, 409, 422}:
         raise McpLumenAuthorityError("Lumen MCP authority rejected the request", revoked=True)
     if response.status_code >= 500:
