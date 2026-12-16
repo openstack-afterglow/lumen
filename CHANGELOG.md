@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.48 — 2026-12-16
+
+- **실행 실패 위치 로그 / Run failure locations in logs:** 예상치 못한 실행 실패와 provider stream 실패 로그는 예외 클래스 이름만 남겨, 2026-12-15 `provider_failed`(TypeError)처럼 어디서 났는지 찾을 수 없었다. 이제 `trace=`에 예외와 원인(최대 4개)의 클래스 이름과 마지막 8개 프레임의 `파일:줄:함수`를 남긴다. 메시지·지역 변수·인자는 기록하지 않는다(`lumen/services/safe_trace.py`). / Unexpected run failures and provider stream failures now log `trace=` with the class names and the last eight `file:line:function` frames of the exception and up to three causes; messages, locals and arguments are never logged.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.47 — 2026-12-15 (deployed to DMS Lab 2026-12-15 18:51–18:57 UTC; receipt in docs/testing.md)
 
 - **클라우드 도구 검색 순위 / Cloud tool search ranking:** `list_available_tools`는 일치하는 도구를 registry 순서대로 최대 8개까지 잘라 돌려줬다. 그래서 "인스턴스 조회"에 `afterglow_vm_create`·`vm_interface_attach` 같은 도구가 먼저 걸리고 `afterglow_vm_list`·`vm_get`은 빠져, 모델이 "인스턴스는 개수만 볼 수 있다"처럼 잘못 판단했다. 이제 도구 이름이 질의와 맞는 정도(이름 3점, 설명 1점, 전체 문구 일치 10점)로 정렬하고, 더 많은 도구가 맞으면 `more_matches`와 더 좁혀 검색하라는 `hint`를 함께 돌려준다. "조회·삭제·만들기" 같은 동사는 순위만 올리고 단독으로는 아무 도구도 고르지 않는다. 라우터·플로팅 IP·보안 그룹·스냅샷·백업·이미지·오브젝트·파일 공유·스택·로드밸런서·DNS 레코드·프로젝트 구성원·역할 등 한국어 별칭을 추가했다. 권한·노출 대상은 바뀌지 않았다. / The tool catalogue now ranks matches by name/description relevance instead of truncating in registry order, reports `more_matches` with a narrowing hint, treats verbs as ranking-only terms, and adds Korean aliases for routers, floating IPs, security groups, snapshots, backups, images, object storage, file shares, stacks, load balancers, DNS records and Keystone members/roles. Eligibility and authorization are unchanged.

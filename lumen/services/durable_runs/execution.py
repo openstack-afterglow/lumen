@@ -62,6 +62,7 @@ from lumen.services.run_store import (
     prepare_segment,
     replay_events,
 )
+from lumen.services.safe_trace import safe_exception_trace
 from lumen.services.structured_output import StructuredOutputError, parse_structured_output
 from lumen.services.usage_breakdown import UsageBreakdown, required_modalities_for_request
 
@@ -340,8 +341,13 @@ async def _finish_transaction(
             return False, None
         payer = credit.run_payer(unlocked_run)
         if payer.domain_id is not None or usage_record is not None:
-            await credit.lock_payer(session, payer, user_id=unlocked_run.user_id,
-                                    project_id=unlocked_run.project_id, api_key_id=unlocked_run.api_key_id)
+            await credit.lock_payer(
+                session,
+                payer,
+                user_id=unlocked_run.user_id,
+                project_id=unlocked_run.project_id,
+                api_key_id=unlocked_run.api_key_id,
+            )
         quota = None
         root = None
         has_children = (
@@ -390,11 +396,18 @@ async def _finish_transaction(
             ):
                 raise DurableRunProviderResultUnknown("unsettled media run cannot complete")
             if reservation is not None and reservation.status == "reserved" and status != "completed":
-                segment = (await session.execute(select(ChatRunSegment).where(
-                    ChatRunSegment.run_id == run.id, ChatRunSegment.segment_id == f"{run.run_kind}:1"
-                ).with_for_update())).scalar_one()
-                if (run.run_kind in {"image", "tts", "stt"}
-                        and error_code == "provider_rejected" and segment.status == "provider_started"):
+                segment = (
+                    await session.execute(
+                        select(ChatRunSegment)
+                        .where(ChatRunSegment.run_id == run.id, ChatRunSegment.segment_id == f"{run.run_kind}:1")
+                        .with_for_update()
+                    )
+                ).scalar_one()
+                if (
+                    run.run_kind in {"image", "tts", "stt"}
+                    and error_code == "provider_rejected"
+                    and segment.status == "provider_started"
+                ):
                     # Confirmed refusal, hold release and terminal state commit together.
                     fail_unresolved_segment(segment, error_code="provider_rejected")
                     reservation.actual_credits = Decimal("0")
@@ -402,7 +415,9 @@ async def _finish_transaction(
                     reservation.settled_at = _now()
                     run.usage_reconciled_at = reservation.settled_at
                     await credit.release_domain_in_transaction(
-                        session, payer=payer, reference=f"run:{run.id}",
+                        session,
+                        payer=payer,
+                        reference=f"run:{run.id}",
                         user_id=credit.actor_id(run.user_id, run.api_key_id),
                     )
                 else:
@@ -411,10 +426,14 @@ async def _finish_transaction(
                     reservation.status = "unknown"
                     reservation.settled_at = _now()
         elif payer.domain_id is not None and status != "completed":
-            await session.execute(update(ChatModelCallReservation).where(
-                ChatModelCallReservation.run_id == run.id,
-                ChatModelCallReservation.status == "reserved",
-            ).values(status="unknown", settled_at=_now()))
+            await session.execute(
+                update(ChatModelCallReservation)
+                .where(
+                    ChatModelCallReservation.run_id == run.id,
+                    ChatModelCallReservation.status == "reserved",
+                )
+                .values(status="unknown", settled_at=_now())
+            )
         await append_event(session, run, _event(run, "run.stage.changed", {"stage": "finalizing"}))
         run.status = "finalizing"
         if usage_record is not None:
@@ -422,8 +441,11 @@ async def _finish_transaction(
             if payer.domain_id is not None:
                 settled_credits = await session.scalar(
                     select(func.coalesce(func.sum(ChatModelCallReservation.actual_credits), 0))
-                    .join(ChatRunSegment, (ChatRunSegment.run_id == ChatModelCallReservation.run_id)
-                          & (ChatRunSegment.segment_id == ChatModelCallReservation.segment_id))
+                    .join(
+                        ChatRunSegment,
+                        (ChatRunSegment.run_id == ChatModelCallReservation.run_id)
+                        & (ChatRunSegment.segment_id == ChatModelCallReservation.segment_id),
+                    )
                     .where(ChatModelCallReservation.run_id == run.id, ChatRunSegment.endpoint != "context_compaction")
                 )
             credited = await credit.apply_usage_in_transaction(
@@ -641,7 +663,12 @@ def _bounded_credits(pricing: dict[str, Any], input_tokens: int, output_tokens: 
 
 
 def _provider_credit_bound(
-    run: ChatRun, *, messages: list[dict], tool_schemas: list[dict], max_tokens: int | None, summary: bool = False,
+    run: ChatRun,
+    *,
+    messages: list[dict],
+    tool_schemas: list[dict],
+    max_tokens: int | None,
+    summary: bool = False,
     replacement: dict | None = None,
 ) -> Decimal:
     snapshot = replacement["pricing"] if replacement is not None else run.pricing_snapshot
@@ -677,7 +704,8 @@ def _provider_credit_bound(
         limit = min(limit - output_budget, max_input_tokens)
     count = provider_metadata.count_context_tokens(
         str((route.get("model_name") or run.model_name) if replacement is None else capabilities["model_name"]),
-        messages, tool_schemas,
+        messages,
+        tool_schemas,
     )
     try:
         input_rate, output_rate, _ = credit.worst_case_token_rates(pricing)
@@ -769,10 +797,7 @@ def _tool_credit_bound(run: ChatRun, name: str) -> Decimal:
         output_rate = max(output_rate, modality_output)
         if route.get("output_budget_enforced") is False and output_rate > 0:
             raise DurableRunError("advisor does not enforce a bounded output budget")
-        usd = (
-            max(rates) * (limit if type(limit) is int else 0)
-            + output_rate * advisor._MAX_ADVISOR_TOKENS
-        )
+        usd = max(rates) * (limit if type(limit) is int else 0) + output_rate * advisor._MAX_ADVISOR_TOKENS
     else:
         return Decimal("0")
     multiplier = Decimal(str(snapshot["margin_multiplier"])) * Decimal(str(snapshot["chat_credit_per_usd"]))
@@ -1546,8 +1571,9 @@ class _DurableExecutionHooks:
         identity = (await session.execute(select(ChatRun).where(ChatRun.id == self.run_id))).scalar_one()
         payer = credit.run_payer(identity)
         if payer.domain_id is not None:
-            await credit.lock_payer(session, payer, user_id=identity.user_id,
-                                    project_id=identity.project_id, api_key_id=identity.api_key_id)
+            await credit.lock_payer(
+                session, payer, user_id=identity.user_id, project_id=identity.project_id, api_key_id=identity.api_key_id
+            )
         order = budgets.LockOrder()
         quota, root, _ancestors = await children._lock_lineage(session, identity, order)
         run = (
@@ -1725,21 +1751,27 @@ class _DurableExecutionHooks:
             if replacement is not None:
                 route = replacement["route"]
                 if run.assistant_message_id is not None:
-                    await session.execute(update(ChatMessage).where(
-                        ChatMessage.id == run.assistant_message_id,
-                    ).values(model_name=route["model_name"]))
-                return {"_fallback_dispatch": {
-                    "model": route["model_name"],
-                    "custom_llm_provider": resolved_replacement["provider_type"],
-                    "api_base": resolved_replacement.get("api_base"),
-                    "api_key": None,
-                    "provider_auth": route["provider_auth"],
-                    "capabilities_override": route["capabilities"],
-                    "native_web_search": _native_web_search_options(route),
-                    "native_compaction": None,
-                    "max_tokens": replacement["max_tokens"],
-                    "temperature": replacement["temperature"],
-                }}
+                    await session.execute(
+                        update(ChatMessage)
+                        .where(
+                            ChatMessage.id == run.assistant_message_id,
+                        )
+                        .values(model_name=route["model_name"])
+                    )
+                return {
+                    "_fallback_dispatch": {
+                        "model": route["model_name"],
+                        "custom_llm_provider": resolved_replacement["provider_type"],
+                        "api_base": resolved_replacement.get("api_base"),
+                        "api_key": None,
+                        "provider_auth": route["provider_auth"],
+                        "capabilities_override": route["capabilities"],
+                        "native_web_search": _native_web_search_options(route),
+                        "native_compaction": None,
+                        "max_tokens": replacement["max_tokens"],
+                        "temperature": replacement["temperature"],
+                    }
+                }
             return None
 
     async def _complete(
@@ -1835,7 +1867,8 @@ class _DurableExecutionHooks:
             )
             if segment.status == "provider_started":
                 fail_unresolved_segment(
-                    segment, error_code=original_error or "provider_result_unknown",
+                    segment,
+                    error_code=original_error or "provider_result_unknown",
                     fallback_exhausted=original_error is not None,
                 )
                 if self.requires_credit_reservation:
@@ -1904,8 +1937,14 @@ class _DurableExecutionHooks:
         )
 
     async def replace_failed_provider(
-        self, *, round_index: int, attempt: int, error: Exception, replacement: dict | None,
-        messages: list[dict], tool_schemas: list[dict],
+        self,
+        *,
+        round_index: int,
+        attempt: int,
+        error: Exception,
+        replacement: dict | None,
+        messages: list[dict],
+        tool_schemas: list[dict],
     ) -> dict | None:
         reason = model_fallback.failure_reason(error)
         if reason is None and replacement is None:
@@ -1925,30 +1964,42 @@ class _DurableExecutionHooks:
             tried = set(replacement["tried"] if replacement is not None else ())
             tried.add(current["model_id"])
             original_error = (
-                replacement["original_error"] if replacement is not None
+                replacement["original_error"]
+                if replacement is not None
                 else _safe_error_code(getattr(error, "code", None), fallback="provider_failed")
             )
             if reason is not None:
                 routes = await ps.resolve_fallback_models(
-                    tier, exclude=tried, required_capabilities=tuple(current["provider_auth"]["required_capabilities"]),
+                    tier,
+                    exclude=tried,
+                    required_capabilities=tuple(current["provider_auth"]["required_capabilities"]),
                 )
                 required = set(native_run_scopes(payload, agent_id=run.agent_id))
                 required.update(snapshot.get("required_scopes") or ())
                 required.update(model_required_scopes(snapshot))
                 for route in routes:
                     option = model_fallback.candidate_snapshot(
-                        run, payload, route, messages=messages, tool_schemas=tool_schemas,
+                        run,
+                        payload,
+                        route,
+                        messages=messages,
+                        tool_schemas=tool_schemas,
                     )
                     if option is None:
                         continue
                     try:
                         await preflight_dispatch(
-                            session, run, tuple(sorted(required | set(model_required_scopes(route)))),
+                            session,
+                            run,
+                            tuple(sorted(required | set(model_required_scopes(route)))),
                         )
                         if self.requires_credit_reservation:
                             _provider_credit_bound(
-                                run, messages=messages, tool_schemas=tool_schemas,
-                                max_tokens=option["max_tokens"], replacement=option,
+                                run,
+                                messages=messages,
+                                tool_schemas=tool_schemas,
+                                max_tokens=option["max_tokens"],
+                                replacement=option,
                             )
                     except (ApiKeyForbidden, DurableRunError):
                         continue
@@ -1970,15 +2021,27 @@ class _DurableExecutionHooks:
                 fail_unresolved_segment(segment, error_code=original_error, fallback_exhausted=True)
             else:
                 fail_unresolved_segment(segment, error_code=original_error, replacement=candidate)
-                await append_event(session, locked, _event(locked, "model_fallback", {
-                    "kind": "model_fallback",
-                    "from_model_row_id": current["model_id"],
-                    "to_model_row_id": candidate["route"]["model_id"],
-                    "reason_code": reason,
-                }))
+                await append_event(
+                    session,
+                    locked,
+                    _event(
+                        locked,
+                        "model_fallback",
+                        {
+                            "kind": "model_fallback",
+                            "from_model_row_id": current["model_id"],
+                            "to_model_row_id": candidate["route"]["model_id"],
+                            "reason_code": reason,
+                        },
+                    ),
+                )
             if self.requires_credit_reservation:
                 await budgets.settle_call_credit(
-                    session, run=locked, root=root, quota=quota, segment=segment,
+                    session,
+                    run=locked,
+                    root=root,
+                    quota=quota,
+                    segment=segment,
                     actual=Decimal(0) if getattr(error, "known_rejection", False) or reason == "rate_limited" else None,
                 )
         if candidate is None:
@@ -1986,7 +2049,11 @@ class _DurableExecutionHooks:
         return {"_fallback_next": candidate}
 
     async def provider_failed(
-        self, *, round_index: int, attempt: int, replacement: dict | None = None,
+        self,
+        *,
+        round_index: int,
+        attempt: int,
+        replacement: dict | None = None,
     ) -> dict[str, Any]:
         return await self._fail(
             segment_id=f"provider:{round_index}:{attempt}",
@@ -2072,9 +2139,7 @@ class _DurableExecutionHooks:
             else []
         )
         if tool_name == "generate_image":
-            output_asset_ids.extend(
-                part["asset_id"] for part in display_parts if part.get("type") in {"image", "file"}
-            )
+            output_asset_ids.extend(part["asset_id"] for part in display_parts if part.get("type") in {"image", "file"})
         await self._complete(
             segment_id=f"tool:{round_index}:{tool_index}",
             ordinal=round_index * 1_000 + 500 + tool_index,
@@ -2170,15 +2235,17 @@ async def _completed_provider_usage(run_id: str) -> list[tuple[str, dict[str, An
     """Read committed call receipts, including rounds preceding a checkpoint resume."""
     factory = _factory()
     async with factory() as session:
-        rows = (await session.execute(
-            select(ChatRunSegment.segment_id, ChatRunSegment.usage_payload, ChatRunSegment.result_payload)
-            .where(
-                ChatRunSegment.run_id == run_id,
-                ChatRunSegment.endpoint == "chat_completions",
-                ChatRunSegment.status == "completed",
+        rows = (
+            await session.execute(
+                select(ChatRunSegment.segment_id, ChatRunSegment.usage_payload, ChatRunSegment.result_payload)
+                .where(
+                    ChatRunSegment.run_id == run_id,
+                    ChatRunSegment.endpoint == "chat_completions",
+                    ChatRunSegment.status == "completed",
+                )
+                .order_by(ChatRunSegment.ordinal.asc(), ChatRunSegment.segment_id.asc())
             )
-            .order_by(ChatRunSegment.ordinal.asc(), ChatRunSegment.segment_id.asc())
-        )).all()
+        ).all()
     receipts = []
     for segment_id, usage_payload, result_payload in rows:
         usage = load_segment_payload(usage_payload)
@@ -2201,10 +2268,17 @@ def _provider_usage_cost_from_receipts(
 ) -> tuple[provider_metadata.UsageCost, list[dict[str, Any]]]:
     """Select each call's frozen tier before summing costs and ledger components."""
     total_usage = UsageBreakdown.from_totals(0, 0)
-    totals = dict.fromkeys((
-        "raw_cost", "input_cost", "output_cost", "cache_read_cost",
-        "cache_creation_5m_cost", "cache_creation_1h_cost",
-    ), Decimal("0"))
+    totals = dict.fromkeys(
+        (
+            "raw_cost",
+            "input_cost",
+            "output_cost",
+            "cache_read_cost",
+            "cache_creation_5m_cost",
+            "cache_creation_1h_cost",
+        ),
+        Decimal("0"),
+    )
     token_components: dict[str, dict[str, Any]] = {}
     components: list[dict[str, Any]] = []
     partial = False
@@ -2214,11 +2288,15 @@ def _provider_usage_cost_from_receipts(
         total_usage += breakdown
         call_pricing = usage.get("_fallback_pricing", pricing_snapshot)
         call_route = usage.get("_fallback_route")
-        call_metadata = metadata if call_route is None else {
-            **{key: value for key, value in execution_identity(call_route).items() if key != "provider_auth"},
-            "provider_id": call_route["provider_id"],
-            "model_id": call_route["model_id"],
-        }
+        call_metadata = (
+            metadata
+            if call_route is None
+            else {
+                **{key: value for key, value in execution_identity(call_route).items() if key != "provider_auth"},
+                "provider_id": call_route["provider_id"],
+                "model_id": call_route["model_id"],
+            }
+        )
         if track_margins:
             call_metadata = {**call_metadata, "margin_multiplier": call_pricing["margin_multiplier"]}
         cost = credit.usage_cost_from_pricing_snapshot(
@@ -2231,10 +2309,15 @@ def _provider_usage_cost_from_receipts(
         partial = partial or cost.pricing_status != "priced"
         for key in totals:
             totals[key] += getattr(cost, key)
-        components.extend(credit.token_usage_components(
-            cost, segment_id=segment_id, source="executor",
-            model_name=model_name if call_route is None else call_route["model_name"], metadata=call_metadata,
-        ))
+        components.extend(
+            credit.token_usage_components(
+                cost,
+                segment_id=segment_id,
+                source="executor",
+                model_name=model_name if call_route is None else call_route["model_name"],
+                metadata=call_metadata,
+            )
+        )
         for key, item in cost.pricing_snapshot["token_components"].items():
             if key not in token_components:
                 token_components[key] = dict(item)
@@ -2314,11 +2397,13 @@ def _managed_usage_components(
             if type(prompt_tokens) is not int or prompt_tokens < 0 or prompt_tokens > 10_000_000:
                 raise DurableRunError("managed advisor prompt size is invalid")
             try:
-                threshold = credit.long_context_threshold_tokens({
-                    "long_context_threshold_tokens": pricing_snapshot.get(
-                        "advisor_long_context_threshold_tokens", 200_000
-                    ),
-                })
+                threshold = credit.long_context_threshold_tokens(
+                    {
+                        "long_context_threshold_tokens": pricing_snapshot.get(
+                            "advisor_long_context_threshold_tokens", 200_000
+                        ),
+                    }
+                )
             except ValueError as exc:
                 raise DurableRunError("managed tool pricing snapshot is invalid") from exc
             if prompt_tokens > threshold and not unpriced:
@@ -2733,8 +2818,11 @@ async def execute_queued_run(run_id: str, *, owner: str, registration_id: str) -
         if visible_reasoning:
             canonical_parts.append({"type": "reasoning", "text": visible_reasoning, "visibility": "user"})
         canonical_parts.extend(
-            part for result in tool_results.values() if result["name"] == "generate_image"
-            for part in result["content"] if part.get("type") in {"image", "file"}
+            part
+            for result in tool_results.values()
+            if result["name"] == "generate_image"
+            for part in result["content"]
+            if part.get("type") in {"image", "file"}
         )
         canonical_parts.extend(tool_invocations.values())
         canonical_parts.extend(tool_results.values())
@@ -2822,12 +2910,15 @@ async def execute_queued_run(run_id: str, *, owner: str, registration_id: str) -
         if not _validate_run_protocol_payload(run, payload):
             raise DurableRunProtocolMismatch("run execution protocol does not match this worker")
         extension_domain = capability_snapshot.get("history_domain_id")
-        extension_actor.enter_context(extensions_store.actor_scope(
-            human=False, mode="run",
-            owner=(user_id, project_id, extension_domain)
-            if isinstance(extension_domain, str) and extension_domain and getattr(run, "api_key_id", None) is None
-            else None,
-        ))
+        extension_actor.enter_context(
+            extensions_store.actor_scope(
+                human=False,
+                mode="run",
+                owner=(user_id, project_id, extension_domain)
+                if isinstance(extension_domain, str) and extension_domain and getattr(run, "api_key_id", None) is None
+                else None,
+            )
+        )
         await _set_stage(run_id, "model_request", owner=owner)
         resolved = await ps.resolve_model_snapshot(capability_snapshot)
         if resolved is None:
@@ -2893,7 +2984,8 @@ async def execute_queued_run(run_id: str, *, owner: str, registration_id: str) -
             run_id=run_id,
             owner=owner,
             # Domain calls always need a prepaid bound, even for ordinary chat.
-            credit_bounded=run.payer_domain_id is not None or (
+            credit_bounded=run.payer_domain_id is not None
+            or (
                 run.execution_protocol_version == 2
                 and (run.parent_run_id is not None or run.execution_mode != "chat" or run.credit_ceiling is not None)
             ),
@@ -3444,8 +3536,12 @@ async def execute_queued_run(run_id: str, *, owner: str, registration_id: str) -
         )
     except credit.QuotaExceeded as exc:
         await _finish(
-            run_id, status="failed", message_id=message_id, owner=owner,
-            error_code=getattr(exc, "code", "quota_exceeded"), safe_message="credit quota is exhausted",
+            run_id,
+            status="failed",
+            message_id=message_id,
+            owner=owner,
+            error_code=getattr(exc, "code", "quota_exceeded"),
+            safe_message="credit quota is exhausted",
         )
     except DurableRunProtocolMismatch:
         await _finish(
@@ -3475,11 +3571,12 @@ async def execute_queued_run(run_id: str, *, owner: str, registration_id: str) -
             safe_message="context input exceeds the configured limit",
         )
     except Exception as exc:
-        # The class name alone is safe to log; messages and tracebacks can carry prompts or credentials.
+        # Messages and tracebacks can carry prompts or credentials; class names and code locations cannot.
         logger.warning(
-            "durable chat run failed with unexpected exception run_id=%s error_type=%s",
+            "durable chat run failed with unexpected exception run_id=%s error_type=%s trace=%s",
             _safe_log_token(run_id),
             _safe_log_token(type(exc).__name__),
+            safe_exception_trace(exc),
         )
         try:
             await flush_deltas(check_cancel=False)
@@ -3489,7 +3586,11 @@ async def execute_queued_run(run_id: str, *, owner: str, registration_id: str) -
             # A stop that reached a dispatch boundary first is the user's intent, not a provider failure.
             status, error_code, safe_message = "canceled", "canceled", "chat run canceled"
         elif isinstance(exc, DurableRunEventValidationError):
-            status, error_code, safe_message = "failed", "internal_validation_failed", "chat run event validation failed"
+            status, error_code, safe_message = (
+                "failed",
+                "internal_validation_failed",
+                "chat run event validation failed",
+            )
         elif isinstance(exc, MessageGraphError):
             status, error_code, safe_message = "failed", "internal_graph_error", "chat conversation graph update failed"
         elif isinstance(exc, SQLAlchemyError):
