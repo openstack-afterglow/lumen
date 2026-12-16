@@ -30,6 +30,7 @@ from lumen_plugin_api.tools import CodePart, ToolBinding
 from lumen.services import agent_runtime_v2, native_compaction, provider_client, provider_metadata
 from lumen.services.checkpointer import chat_checkpointer
 from lumen.services.providers.errors import ProviderSubscriptionError
+from lumen.services.safe_trace import safe_exception_trace
 from lumen.services.tool_runtime import bindings, contracts, dispatch, selection
 from lumen.services.tools import ToolContext
 from lumen.services.usage_breakdown import (
@@ -47,8 +48,6 @@ _MAX_INTERNAL_TOOL_CALL_ID = 190
 _DELEGATE_TOOL_NAME = "delegate_agent"
 
 
-
-
 class _BoundaryAbort(RuntimeError):
     """A durable hook detected an indeterminate external-call boundary."""
 
@@ -57,10 +56,6 @@ def _abort_code(payload: Any) -> str | None:
     if isinstance(payload, dict) and isinstance(payload.get("_boundary_abort"), str):
         return payload["_boundary_abort"]
     return None
-
-
-
-
 
 
 class ChatState(TypedDict, total=False):
@@ -346,18 +341,22 @@ def _usage_breakdown(usage) -> UsageBreakdown | None:
 def _replayed_usage(value: object) -> UsageBreakdown:
     """Journaled round usage; entries written before cache accounting carry no split."""
     value = value if isinstance(value, dict) else {}
-    breakdown = UsageBreakdown.from_runtime({
-        **value,
-        "prompt_tokens": value.get("prompt_tokens") or 0,
-        "completion_tokens": value.get("completion_tokens") or 0,
-    })
+    breakdown = UsageBreakdown.from_runtime(
+        {
+            **value,
+            "prompt_tokens": value.get("prompt_tokens") or 0,
+            "completion_tokens": value.get("completion_tokens") or 0,
+        }
+    )
     if breakdown is None:
         raise ValueError("journaled token usage is invalid")
     return breakdown
 
 
 def _round_usage_for_sum(
-    usage: UsageBreakdown, token_rates: dict[str, dict[str, Any]], required: list[str],
+    usage: UsageBreakdown,
+    token_rates: dict[str, dict[str, Any]],
+    required: list[str],
 ) -> UsageBreakdown:
     """A validated text-only call contributes zero media, not an unknown split.
 
@@ -502,7 +501,6 @@ def _v2_tool_call_id(tool_call: dict) -> str:
         raise RuntimeError("v2 tool call ID is invalid") from exc
 
 
-
 def _delegate_binding() -> ToolBinding:
     """Server-only ``delegate_agent`` binding; the durable executor, not this callable, spawns children."""
     from lumen_plugin_api.tools import ToolDefinition, ToolExecutionResult
@@ -540,6 +538,7 @@ def _validated_resume(resume: object, expected_kind: str) -> dict[str, Any]:
     if not isinstance(resume, dict) or resume.get("kind") != expected_kind:
         raise RuntimeError(f"v2 resume payload is not a {expected_kind} payload")
     return resume
+
 
 def _build_graph(params: dict, ctx: ToolContext):
     """Execute one provider call or tool batch per resumable LangGraph node."""
@@ -641,9 +640,14 @@ def _build_graph(params: dict, ctx: ToolContext):
             attempt += 1
             dispatch = params
             replay_payload = await boundary(
-                "provider_started", round_index=round_index, attempt=attempt,
-                **({"messages": messages, "tool_schemas": schemas, "max_tokens": params.get("max_tokens")}
-                   if getattr(hooks, "requires_credit_reservation", False) else {}),
+                "provider_started",
+                round_index=round_index,
+                attempt=attempt,
+                **(
+                    {"messages": messages, "tool_schemas": schemas, "max_tokens": params.get("max_tokens")}
+                    if getattr(hooks, "requires_credit_reservation", False)
+                    else {}
+                ),
                 **({"replacement": replacement} if replacement is not None else {}),
             )
             if isinstance(replay_payload, dict) and "_fallback_next" in replay_payload:
@@ -672,11 +676,17 @@ def _build_graph(params: dict, ctx: ToolContext):
                 provider_extra["context_management"] = dispatch["native_compaction"]
             try:
                 response = await provider_client.acompletion_stream(
-                    model=dispatch["model"], messages=messages, tools=schemas,
-                    custom_llm_provider=dispatch.get("custom_llm_provider"), api_base=dispatch.get("api_base"),
-                    api_key=dispatch.get("api_key"), provider_auth=dispatch.get("provider_auth"),
-                    max_tokens=dispatch.get("max_tokens"), temperature=dispatch.get("temperature"),
-                    reasoning_effort=dispatch.get("reasoning_effort"), native_web_search=dispatch.get("native_web_search"),
+                    model=dispatch["model"],
+                    messages=messages,
+                    tools=schemas,
+                    custom_llm_provider=dispatch.get("custom_llm_provider"),
+                    api_base=dispatch.get("api_base"),
+                    api_key=dispatch.get("api_key"),
+                    provider_auth=dispatch.get("provider_auth"),
+                    max_tokens=dispatch.get("max_tokens"),
+                    temperature=dispatch.get("temperature"),
+                    reasoning_effort=dispatch.get("reasoning_effort"),
+                    native_web_search=dispatch.get("native_web_search"),
                     extra=provider_extra,
                 )
                 async for chunk in response:
@@ -712,14 +722,28 @@ def _build_graph(params: dict, ctx: ToolContext):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                logger.warning("provider stream failed model=%s error_type=%s", dispatch.get("model"), type(exc).__name__)
+                logger.warning(
+                    "provider stream failed model=%s error_type=%s trace=%s",
+                    dispatch.get("model"),
+                    type(exc).__name__,
+                    safe_exception_trace(exc),
+                )
                 if not (
-                    text_parts or reasoning_parts or tool_acc or refusal_seen
-                    or round_compaction_blocks or final_usage is not None
+                    text_parts
+                    or reasoning_parts
+                    or tool_acc
+                    or refusal_seen
+                    or round_compaction_blocks
+                    or final_usage is not None
                 ):
                     decision = await boundary(
-                        "replace_failed_provider", round_index=round_index, attempt=attempt, error=exc,
-                        replacement=replacement, messages=messages, tool_schemas=schemas,
+                        "replace_failed_provider",
+                        round_index=round_index,
+                        attempt=attempt,
+                        error=exc,
+                        replacement=replacement,
+                        messages=messages,
+                        tool_schemas=schemas,
                     )
                     if isinstance(decision, dict) and "_fallback_next" in decision:
                         replacement = decision["_fallback_next"]
@@ -728,7 +752,9 @@ def _build_graph(params: dict, ctx: ToolContext):
                         emit_error = decision
                         break
                 emit_error = await boundary(
-                    "provider_failed", round_index=round_index, attempt=attempt,
+                    "provider_failed",
+                    round_index=round_index,
+                    attempt=attempt,
                     **({"replacement": replacement} if replacement is not None else {}),
                 )
                 code = _abort_code(emit_error)
@@ -740,11 +766,14 @@ def _build_graph(params: dict, ctx: ToolContext):
                     return {"model_failed": True, "pending_tool_calls": []}
             break
         if _abort_code(emit_error) is not None:
-            writer({
-                "type": "error", "code": _abort_code(emit_error),
-                "fallback_exhausted": emit_error.get("_fallback_terminal") is True,
-                "message": "이전 모델 호출 결과를 안전하게 확인할 수 없습니다",
-            })
+            writer(
+                {
+                    "type": "error",
+                    "code": _abort_code(emit_error),
+                    "fallback_exhausted": emit_error.get("_fallback_terminal") is True,
+                    "message": "이전 모델 호출 결과를 안전하게 확인할 수 없습니다",
+                }
+            )
             return {"model_failed": True, "pending_tool_calls": []}
         token_rates = replacement["pricing"].get("token_rates", {}) if replacement else params.get("token_rates") or {}
         required_modalities = required_modalities_for_request(token_rates, messages=messages)
@@ -790,24 +819,31 @@ def _build_graph(params: dict, ctx: ToolContext):
                 # The token-counter fallback has no provider cache report to split.
                 tool_payload = json.dumps(tool_calls, ensure_ascii=False, sort_keys=True) if tool_calls else ""
                 round_usage = UsageBreakdown.from_totals(
-                    *provider_metadata.extract_usage(dispatch["model"], messages, "".join(text_parts) + tool_payload, None)
+                    *provider_metadata.extract_usage(
+                        dispatch["model"], messages, "".join(text_parts) + tool_payload, None
+                    )
                 )
             response_text = "".join(text_parts)
             # Validate each actual call before aggregation; a later split cannot
             # conceal an earlier unmetered media request or release its hold.
             modality_token_charges(round_usage, token_rates, required_modalities)
             round_usage_payload = {
-                **round_usage.as_usage_dict(), **(
-                    {"required_token_modalities": required_modalities} if token_rates else {}
-                ),
+                **round_usage.as_usage_dict(),
+                **({"required_token_modalities": required_modalities} if token_rates else {}),
             }
             await boundary(
                 "provider_completed",
                 round_index=round_index,
                 attempt=attempt,
                 **({"replacement": replacement} if replacement is not None else {}),
-                usage={**round_usage_payload, **({"_durable_estimated": True}
-                    if getattr(hooks, "requires_credit_reservation", False) and not usage_observed else {})},
+                usage={
+                    **round_usage_payload,
+                    **(
+                        {"_durable_estimated": True}
+                        if getattr(hooks, "requires_credit_reservation", False) and not usage_observed
+                        else {}
+                    ),
+                },
                 result_payload={
                     "text": response_text,
                     "reasoning": "".join(reasoning_parts),
@@ -822,9 +858,9 @@ def _build_graph(params: dict, ctx: ToolContext):
         sum_usage = _round_usage_for_sum(round_usage, token_rates, required_modalities)
         total_usage = (_replayed_usage(state.get("usage", {})) + sum_usage).as_usage_dict()
         if token_rates:
-            total_usage["required_token_modalities"] = sorted(set(
-                (state.get("usage") or {}).get("required_token_modalities", [])
-            ) | set(required_modalities))
+            total_usage["required_token_modalities"] = sorted(
+                set((state.get("usage") or {}).get("required_token_modalities", [])) | set(required_modalities)
+            )
         # Compaction accumulates for the lifetime of a run: once the provider has
         # compacted, every later round has to keep carrying that head.
         carried_compaction = native_compaction.sanitize_blocks(
@@ -1258,8 +1294,10 @@ def _build_graph(params: dict, ctx: ToolContext):
                         "result": execution_result.model_content,
                         "visible": bool(execution_result.display or execution_result.artifacts or image_parts),
                         "execution_usage": components if isinstance(components, list) else [],
-                        "display": [*(_native_display_part(part) for part in execution_result.display),
-                                    *(part.model_dump(mode="json") for part in image_parts)],
+                        "display": [
+                            *(_native_display_part(part) for part in execution_result.display),
+                            *(part.model_dump(mode="json") for part in image_parts),
+                        ],
                         "artifacts": [artifact.model_dump(mode="json") for artifact in execution_result.artifacts],
                         "warning_code": execution_result.error_code,
                         "result_status": execution_result.status,
@@ -1506,7 +1544,9 @@ def _build_graph(params: dict, ctx: ToolContext):
                     "status": result.get("status"),
                     "error_code": result.get("error_code"),
                     "result": result.get("summary", ""),
-                    "artifacts": [item.get("asset_id") for item in result.get("artifacts", []) if isinstance(item, dict)],
+                    "artifacts": [
+                        item.get("asset_id") for item in result.get("artifacts", []) if isinstance(item, dict)
+                    ],
                 },
                 ensure_ascii=False,
             )
@@ -1746,11 +1786,14 @@ async def stream(
                 # an assigned ready Nova resource implements the run_code endpoint.
                 target = await sandbox_binding.assigned_sandbox(run_id) if run_id else None
                 if target is not None and target.backend == "nova":
-                    run_code = sandbox_binding.run_code_binding(ctx, lease_owner=sandbox_lease[0], fence=sandbox_lease[1])
+                    run_code = sandbox_binding.run_code_binding(
+                        ctx, lease_owner=sandbox_lease[0], fence=sandbox_lease[1]
+                    )
                     params["v2_bindings"][run_code.definition.name] = run_code
 
             from lumen.config import get_settings
             from lumen.services.infrastructure.tool_manifest import ToolManifestError, load_tool_manifest
+
             if selected_sandbox_tools:
                 selected = selected_sandbox_tools
                 pool = get_settings().runtime_config.pool(selected[0]["pool"])
@@ -1763,8 +1806,12 @@ async def stream(
                         if definition.name in params["v2_bindings"]:
                             raise ToolManifestError()
                         params["v2_bindings"][definition.name] = sandbox_binding.kubernetes_mcp_binding(
-                            ctx, lease_owner=sandbox_lease[0], fence=sandbox_lease[1],
-                            profile_id=profile.id, tool_def=definition, pool_name=pool.name,
+                            ctx,
+                            lease_owner=sandbox_lease[0],
+                            fence=sandbox_lease[1],
+                            profile_id=profile.id,
+                            tool_def=definition,
+                            pool_name=pool.name,
                             sandbox_tools=selected,
                         )
     graph = _build_graph(params, ctx)
