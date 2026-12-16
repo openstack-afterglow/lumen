@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## 0.6.48 — 2026-12-16
+## 0.6.48 — 2026-12-16 (deployed to DMS Lab 2026-12-16 07:40–07:46 UTC; receipt in docs/testing.md)
 
 - **실행 실패 위치 로그 / Run failure locations in logs:** 예상치 못한 실행 실패와 provider stream 실패 로그는 예외 클래스 이름만 남겨, 2026-12-15 `provider_failed`(TypeError)처럼 어디서 났는지 찾을 수 없었다. 이제 `trace=`에 예외와 원인(최대 4개)의 클래스 이름과 마지막 8개 프레임의 `파일:줄:함수`를 남긴다. 메시지·지역 변수·인자는 기록하지 않는다(`lumen/services/safe_trace.py`). / Unexpected run failures and provider stream failures now log `trace=` with the class names and the last eight `file:line:function` frames of the exception and up to three causes; messages, locals and arguments are never logged.
 - **DB 영향 / Database impact:** 없음 / None.
