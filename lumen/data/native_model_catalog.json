@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_version": "2026-12-14.1",
+  "catalog_version": "2026-12-18.1",
   "providers": {
     "openai": {
       "display_name": "OpenAI",
@@ -3837,6 +3837,46 @@
       ],
       "models": [
         {
+          "id": "gemini-helium",
+          "aliases": [],
+          "kind": "text",
+          "reasoning_options": [{"type": "effort", "values": ["minimal", "low", "medium", "high", "xhigh"]}],
+          "display_name": "Gemini Helium",
+          "status": "active",
+          "context_window": 1048576,
+          "max_output_tokens": 65536,
+          "input_modalities": ["text", "image", "audio", "video", "pdf"],
+          "output_modalities": ["text"],
+          "capabilities": {
+            "vision": true,
+            "tool_call": true,
+            "reasoning": true,
+            "prompt_caching": true,
+            "structured_output": true,
+            "web_search": true
+          },
+          "token_pricing": {
+            "input": "1.50",
+            "output": "7.50",
+            "cache_read": "0.075"
+          },
+          "media_pricing": {
+            "token_rates": {
+              "audio": {
+                "input_per_million": "1.50",
+                "cache_read_per_million": "0.075"
+              }
+            }
+          },
+          "source_urls": [
+            "https://aistudio.google.com/docs/models/gemini-helium",
+            "https://aistudio.google.com/docs/pricing#gemini-helium",
+            "https://aistudio.google.com/docs/changelog#12-18-2026"
+          ],
+          "verified_at": "2026-12-18",
+          "notes": "GA on generateContent and the Interactions API. The 1,048,576-token window is shared by input and output; 65,536 is the per-request output default. thinkingLevel defaults to high; video processing defaults to auto. PDF content_layers defaults to page_image only; explicitly requesting page_text bills extracted text. Implicit caching only. Batch/Flex input/output/cache read: $0.75/$3.75/$0.0375; Priority: $2.70/$13.50/$0.135 per 1M tokens. Grounding fees are separate."
+        },
+        {
           "id": "gemini-4-carbon",
           "aliases": [],
           "kind": "text",
@@ -3958,8 +3998,8 @@
             "https://aistudio.google.com/docs/models/gemini-4-argon",
             "https://aistudio.google.com/docs/deprecations"
           ],
-          "verified_at": "2026-12-09",
-          "notes": "Unified 1,048,576-token context; max_output_tokens is default synchronous 65,536. Long decode supports up to 1,048,576 output tokens within the same unified context. Implicit caching only. Standard rates apply since December 1, 2026. Deprecated: from December 15, 2026 requests to gemini-4-argon route automatically to gemini-4-carbon at Gemini 4 Carbon rates; migrate to gemini-4-carbon or gemini-4-neon. Grounding/search/maps query fees and allowances are not expressible in media_pricing; token rates exclude those fees. Reasoning options API parameter: generationConfig.thinkingConfig.thinkingLevel (generateContent; SDK thinking_config.thinking_level)."
+          "verified_at": "2026-12-18",
+          "notes": "Unified 1,048,576-token context; max_output_tokens is default synchronous 65,536. Long decode supports up to 1,048,576 output tokens within the same unified context. Implicit caching only. Standard rates apply since December 1, 2026. Deprecated: since December 15, 2026 existing projects route to gemini-4-carbon at Carbon rates. New projects cannot call Argon; migrate to gemini-4-carbon or gemini-4-neon. Grounding/search/maps query fees and allowances are not expressible in media_pricing; token rates exclude those fees. Reasoning options API parameter: generationConfig.thinkingConfig.thinkingLevel (generateContent; SDK thinking_config.thinking_level). From January 12, 2027 Gemini 4 cache writes cost 1.25x base input, with a default minimum 5-minute TTL and 0.05x reads (Batch excluded for now); not current rates."
         },
         {
           "id": "gemini-4-hydrogen",
@@ -4995,6 +5035,37 @@
           "notes": "Audio output $20.00/1M tokens. No published reservation_usd; media_pricing remains null. Per-duration equivalents are not independent duration tariffs."
         },
         {
+          "id": "gemini-live-1",
+          "aliases": [],
+          "kind": "realtime",
+          "display_name": "Gemini Live 1",
+          "status": "active",
+          "context_window": 131072,
+          "max_output_tokens": 65536,
+          "input_modalities": ["text", "image", "audio", "video"],
+          "output_modalities": ["text", "audio"],
+          "capabilities": {
+            "vision": true,
+            "tool_call": true,
+            "reasoning": true,
+            "prompt_caching": true,
+            "structured_output": false,
+            "web_search": true
+          },
+          "token_pricing": {
+            "input": "0.75",
+            "output": "4.50",
+            "cache_read": "0.0375"
+          },
+          "media_pricing": null,
+          "source_urls": [
+            "https://aistudio.google.com/docs/models/gemini-live-1",
+            "https://aistudio.google.com/docs/pricing#gemini-live-1"
+          ],
+          "verified_at": "2026-12-18",
+          "notes": "Live Interactions (WebRTC/WebSocket) and BidiGenerateContent (WebSocket); Lumen uses Bidi only. Omit thinking_level or use minimal for fast turns; low, medium and high are optional. Audio input/output $3.00/$12.00, image/video input $1.00 per 1M tokens. Implicit cache reads: text $0.0375, audio $0.15, image/video $0.05. Batch unsupported. No published reservation_usd; media_pricing remains null. Search fees are separate."
+        },
+        {
           "id": "gemini-4-live",
           "aliases": [],
           "kind": "realtime",
@@ -5021,8 +5092,8 @@
             "https://aistudio.google.com/docs/pricing",
             "https://aistudio.google.com/docs/models/gemini-4-live"
           ],
-          "verified_at": "2026-12-09",
-          "notes": "Audio input $3.00, audio output $12.00, image/video input $1.00 per 1M tokens. Text rates are token_pricing. Fast default mode, optional thinking_level LOW, MEDIUM or HIGH on the same endpoint. Duration equivalents do not replace token billing; no published reservation_usd, media_pricing remains null. Grounding/search/maps query fees and allowances are not expressible in media_pricing; token rates exclude those fees."
+          "verified_at": "2026-12-18",
+          "notes": "Audio input $3.00, audio output $12.00, image/video input $1.00 per 1M tokens. Text rates are token_pricing. Fast default mode, optional thinking_level LOW, MEDIUM or HIGH on the same endpoint. Duration equivalents do not replace token billing; no published reservation_usd, media_pricing remains null. Grounding/search/maps query fees and allowances are not expressible in media_pricing; token rates exclude those fees. Remains active on BidiGenerateContent with no announced shutdown; gemini-live-1 is the recommended upgrade."
         },
         {
           "id": "gemini-3.8-live",
@@ -5173,6 +5244,31 @@
           ],
           "verified_at": "2026-11-17",
           "notes": "Audio/video input $3.00 and audio output $12.00 per 1M tokens. Text rates are token_pricing. No published reservation_usd; media_pricing remains null. Grounding/search/maps query fees and allowances are not expressible in media_pricing; token rates exclude those fees."
+        },
+        {
+          "id": "gemini-decision-2",
+          "aliases": [],
+          "kind": "decision",
+          "display_name": "Gemini Decision 2",
+          "status": "active",
+          "context_window": 262144,
+          "max_output_tokens": 0,
+          "input_modalities": ["text", "image", "audio", "video", "pdf"],
+          "output_modalities": null,
+          "capabilities": {
+            "decisions": true
+          },
+          "token_pricing": {
+            "input": "0.10"
+          },
+          "media_pricing": null,
+          "source_urls": [
+            "https://aistudio.google.com/docs/models/gemini-decision-2",
+            "https://aistudio.google.com/docs/pricing#gemini-decision-2",
+            "https://aistudio.google.com/docs/decisions-api#calibration-migration"
+          ],
+          "verified_at": "2026-12-18",
+          "notes": "v1beta Decisions API, alongside Decision 1. Up to 1,000 questions over shared input; noul probabilities span 0 to 1 and score confidence reflects prediction spread. All input modalities share one rate; no output tokens, caching or batch. Lumen accepts text and images only."
         },
         {
           "id": "gemini-decision-1",
@@ -5343,6 +5439,34 @@
           ],
           "verified_at": "2026-12-13",
           "notes": "Previous generation; Google recommends gemini-transcribe-1. Audio input $2.00/1M tokens; text output $12.00/1M tokens. Published per-minute prices are estimates. No published reservation_usd; media_pricing remains null."
+        },
+        {
+          "id": "gemini-transcribe-live-1",
+          "aliases": [],
+          "kind": "realtime",
+          "display_name": "Gemini Transcribe Live 1",
+          "status": "active",
+          "context_window": 32768,
+          "max_output_tokens": 8192,
+          "input_modalities": ["audio"],
+          "output_modalities": ["text"],
+          "capabilities": {
+            "vision": false,
+            "tool_call": false,
+            "reasoning": false,
+            "prompt_caching": false
+          },
+          "token_pricing": {
+            "output": "15.00"
+          },
+          "media_pricing": null,
+          "source_urls": [
+            "https://aistudio.google.com/docs/models/gemini-transcribe-live-1",
+            "https://aistudio.google.com/docs/pricing#gemini-transcribe-live-1",
+            "https://aistudio.google.com/docs/live-api/live-transcribe"
+          ],
+          "verified_at": "2026-12-18",
+          "notes": "BidiGenerateContent streaming transcription: 8/16 kHz PCM to interim/final text, up to 10 minutes per session. Audio input $2.50, text output $15.00 per 1M tokens; duration equivalents are estimates. No cache or batch. No published reservation_usd. Catalog only: not generateContent file STT or an audio-output conversation."
         },
         {
           "id": "gemini-3.5-transcribe-live",
@@ -5853,6 +5977,31 @@
           ],
           "verified_at": "2026-12-14",
           "notes": "Agent API model. Rates are Perplexity-published, not direct-provider tariff inference. Tool fees are separate and not expressible in media_pricing: web_search $0.0025/call (fast $0.001), image_search $0.0025/success, fetch_url $0.0005/call, people_search/finance_search $0.005/call, sandbox $0.03/session plus $0.0025/SDK search query. Introductory rates through November 30, 2026."
+        },
+        {
+          "id": "google/gemini-helium",
+          "aliases": [],
+          "kind": "text",
+          "reasoning_options": null,
+          "display_name": "google/gemini-helium",
+          "status": "active",
+          "context_window": null,
+          "max_output_tokens": null,
+          "input_modalities": null,
+          "output_modalities": null,
+          "capabilities": {},
+          "token_pricing": {
+            "input": "1.50",
+            "output": "7.50",
+            "cache_read": "0.075"
+          },
+          "media_pricing": null,
+          "source_urls": [
+            "https://docs.perplexity.ai/docs/agent-api/models.md",
+            "https://docs.perplexity.ai/docs/orchestrator/models.md"
+          ],
+          "verified_at": "2026-12-18",
+          "notes": "Perplexity Agent API rates; tool fees are separate. Orchestrator also lists this ID (Tier 1, 1,048,576 context, 65,536 output); do not infer Agent API limits or reasoning controls from another endpoint."
         },
         {
           "id": "google/gemini-4-hydrogen",

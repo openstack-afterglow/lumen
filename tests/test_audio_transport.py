@@ -666,6 +666,11 @@ def test_current_gemini_audio_models_are_directly_executable(model, kind):
     assert audio_transport.audio_route_ready({**_token_route(provider="gemini", kind=kind), "api_model_name": model})
 
 
+def test_gemini_live_transcription_is_not_file_stt():
+    route = {**_token_route(provider="gemini", kind="stt"), "api_model_name": "gemini-transcribe-live-1"}
+    assert not audio_transport.audio_route_ready(route)
+
+
 _TOKEN_TTS = {"billing_basis": "tokens", "reservation_usd": "0.05", "token_rates": {"audio": {"output_per_million": "12"}}}
 
 

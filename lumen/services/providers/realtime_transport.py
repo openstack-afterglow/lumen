@@ -58,6 +58,7 @@ _GEMINI_REALTIME_MODELS = frozenset({
     "gemini-2.0-flash-live-001",
     "gemini-3.8-live",
     "gemini-4-live",
+    "gemini-live-1",
     # Live API conversation models listed by the Gemini API (bidiGenerateContent).
     "gemini-2.5-flash-native-audio-preview-12-2025",
     "gemini-3.1-flash-live-preview",

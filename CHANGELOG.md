@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.49 — 2026-12-19 (release preparation; not deployed)
+
+- **Gemini 카탈로그 / Gemini catalog `2026-12-18.1`:** `gemini-helium`과 Perplexity `google/gemini-helium`을 추가했다. `gemini-live-1`은 기존 Bidi 오디오 경로, `gemini-decision-2`는 Decisions 경로에서 사용한다. Decision 2의 `noul`은 0과 1도 허용하며 Decision 1의 범위는 유지한다. `gemini-transcribe-live-1`은 스트리밍 전사 정보만 등록한다. / Adds Helium, Live 1, Decision 2 and catalog-only live transcription; existing model selections do not change.
+- **요금·수명 / Pricing and lifecycle:** Argon은 기존 프로젝트에서 Carbon으로 연결되고 신규 프로젝트에서는 사용할 수 없다. Gemini 4 Live는 계속 사용 가능하다. 2027-01-12 캐시 요금 변경은 예고만 기록했다. / Argon routes at Carbon rates; Gemini 4 Live stays active. No future cache tariff is applied early.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.48 — 2026-12-16 (deployed to DMS Lab 2026-12-16 07:40–07:46 UTC; receipt in docs/testing.md)
 
 - **실행 실패 위치 로그 / Run failure locations in logs:** 예상치 못한 실행 실패와 provider stream 실패 로그는 예외 클래스 이름만 남겨, 2026-12-15 `provider_failed`(TypeError)처럼 어디서 났는지 찾을 수 없었다. 이제 `trace=`에 예외와 원인(최대 4개)의 클래스 이름과 마지막 8개 프레임의 `파일:줄:함수`를 남긴다. 메시지·지역 변수·인자는 기록하지 않는다(`lumen/services/safe_trace.py`). / Unexpected run failures and provider stream failures now log `trace=` with the class names and the last eight `file:line:function` frames of the exception and up to three causes; messages, locals and arguments are never logged.
