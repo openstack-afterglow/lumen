@@ -222,7 +222,7 @@ def test_rejects_invalid_answer_shapes(key, changes):
     answers = result()["answers"]
     answers[key].update(changes)
     with pytest.raises(decisions.DecisionError, match="invalid decision answers"):
-        gemini_decisions.validate_answers(answers, validate())
+        gemini_decisions.validate_answers(answers, validate(), api_model_name="gemini-decision-1")
 
 
 async def test_usage_settles_before_bad_answers_are_rejected(ledger, monkeypatch):
@@ -268,6 +268,19 @@ def fake_http(monkeypatch):
         monkeypatch.setattr(httpx, "AsyncHTTPTransport", make_transport)
         return calls, pin
     return install
+
+
+@pytest.mark.parametrize("probability", [0, 1])
+async def test_decision_2_accepts_full_probability_range_on_resolved_route(ledger, fake_http, probability):
+    model = "gemini-decision-2"
+    response = result()
+    response["answers"]["damaged"].update(noul=probability, confidence=1)
+    calls, _ = fake_http(200, response)
+    selected = route(api_model_name=model, model_name=f"gemini/{model}")
+    answer = await call(selected=selected, body=validate(model=None, model_row_id=12))
+    assert answer["answers"] == response["answers"]
+    assert json.loads(calls[0].content)["model"] == model
+    ledger.settle.assert_awaited_once()
 
 
 async def test_google_http_shape_and_fresh_credential(ledger, fake_http):
@@ -488,7 +501,7 @@ def test_published_google_answers_are_accepted_without_renormalizing():
         "department": {**CHOICE, "criteria": dict.fromkeys(answers["department"]["probabilities"], "")},
         "severity": {**SCORE, "criteria": list(answers["severity"]["legend"].values())},
     })
-    assert gemini_decisions.validate_answers(answers, body) == answers
+    assert gemini_decisions.validate_answers(answers, body, api_model_name="gemini-decision-1") == answers
 
 
 def test_google_rejects_wrong_auth_or_scope(monkeypatch):

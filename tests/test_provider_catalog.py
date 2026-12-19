@@ -57,6 +57,16 @@ def model(**kwargs):
                            updated_at=None, price_metadata=None, **kwargs)
 
 
+def test_helium_catalog_keeps_native_controls_separate_from_perplexity():
+    direct = metadata.catalog_model_metadata("gemini-helium", "gemini")
+    assert (direct["context_window"], direct["max_output_tokens"]) == (1048576, 65536)
+    assert direct["reasoning_options"] == [{"type": "effort", "values": ["minimal", "low", "medium", "high", "xhigh"]}]
+    ppl = metadata.catalog_model_metadata("google/gemini-helium", "perplexity")
+    assert "reasoning_options" not in ppl
+    for entry in (direct, ppl):
+        assert entry["cache_read_input_token_cost"] == Decimal("0.075") / 1000000
+
+
 def test_bundled_catalog_is_valid_and_packaged():
     assert files("lumen").joinpath("data/native_model_catalog.json").is_file()
     catalog = native_catalog()
@@ -64,20 +74,21 @@ def test_bundled_catalog_is_valid_and_packaged():
     assert set(catalog["providers"]) == {"openai", "anthropic", "gemini", "perplexity"}
 
 
-def test_gemini_decision_catalog_projects_zero_output_and_input_only_price():
-    entry = metadata.native_catalog_entry("gemini/gemini-decision-1", "gemini")
+@pytest.mark.parametrize("model_id", ["gemini-decision-1", "gemini-decision-2"])
+def test_gemini_decision_catalog_projects_zero_output_and_input_only_price(model_id):
+    entry = metadata.native_catalog_entry(f"gemini/{model_id}", "gemini")
     assert entry["kind"] == "decision"
     assert entry["token_pricing"] == {"input": "0.10"}
     assert entry["media_pricing"] is None
     assert entry["context_window"] == 262144
     assert entry["max_output_tokens"] == 0
     assert entry["capabilities"] == {"decisions": True}
-    assert "https://aistudio.google.com/docs/models/gemini-decision-1" in entry["source_urls"]
-    projected = metadata.catalog_model_metadata("gemini-decision-1", "gemini")
+    assert any(url.startswith(f"https://aistudio.google.com/docs/models/{model_id}") for url in entry["source_urls"])
+    projected = metadata.catalog_model_metadata(model_id, "gemini")
     assert projected["mode"] == "decision"
     assert projected["max_output_tokens"] == 0
     assert projected["supports_decisions"] is True
-    assert metadata.effective_prices_per_million("gemini-decision-1", "gemini") == (Decimal("0.10"), None)
+    assert metadata.effective_prices_per_million(model_id, "gemini") == (Decimal("0.10"), None)
 
 
 @pytest.mark.parametrize("patch,error", [
@@ -104,6 +115,7 @@ def test_decision_catalog_checks_metadata_and_price_shape(patch, error):
     ("gemini-decision-1", "gemini", None, (Decimal("0.0000001"), None, "native_catalog")),
     ("gemini-decision-1", "gemini", "https://compatible.invalid", (None, None, "unpriced")),
     ("gemini-decision-1", "openai", None, (None, None, "unpriced")),
+    ("gemini-decision-2", "gemini", None, (Decimal("0.0000001"), None, "native_catalog")),
     ("gemini-decision-1-future", "gemini", None, (None, None, "unpriced")),
     ("gemini-4-carbon", "gemini", None, (None, None, "unpriced")),
 ])

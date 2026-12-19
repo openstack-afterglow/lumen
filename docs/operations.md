@@ -69,10 +69,10 @@ Kolla 전환에는 항상 `--tags lumen --skip-tags haproxy`를 사용한다. �
 ## Gemini Decisions operations
 
 1. Use an active `gemini` provider with its official Gemini Developer API base and a
-   Gemini API-key credential. Use discovery to locate `gemini-decision-1` and confirm
+   Gemini API-key credential. Use discovery to locate `gemini-decision-1` or `gemini-decision-2` and confirm
    `createDecision` in the generation methods. Discovery shows account visibility,
    not an executable or paid request. Do not use a proxy base or subscription key.
-2. Store the model as `gemini/gemini-decision-1` with `model_kind="decision"`.
+2. Store the selected model (e.g. `gemini/gemini-decision-2`) with `model_kind="decision"`.
    If the row already exists, explicitly change its kind.
    Only the effective input price is required. Leave the stored input price null
    to follow the official catalog, or set a deliberate per-million USD override.
@@ -941,17 +941,30 @@ authoring input (unverified), that premium is not billed.
 
 ### Gemini Decisions catalog
 
-For Gemini Decisions, review the [model card](https://aistudio.google.com/docs/models/gemini-decision-1),
+For Gemini Decisions, review the [Decision 1](https://aistudio.google.com/docs/models/gemini-decision-1) or
+[Decision 2](https://aistudio.google.com/docs/models/gemini-decision-2) card,
 [API contract](https://aistudio.google.com/docs/decisions-api) and
 [paid price](https://aistudio.google.com/docs/pricing#gemini-decision) together. The
-exact catalog entry `gemini/gemini-decision-1` has kind `decision`,
+two exact entries both have kind `decision`,
 `capabilities.decisions=true`, a 262,144-token context, a published output limit of
 0, and input token price `"0.10"` per million USD. Keep output/cache rates and media
 tariffs unset. The output limit is not an output tariff; do not turn a live
 `outputTokenLimit` hint into a billed output allowance. Preserve the distinction
 between provider-published modalities and Lumen's text/image-only execution scope.
-Re-read sources and advance `catalog_version` when updating this entry. Do not
-copy Gemini 4/3 image token counts or defaults into the Decision 1 entry.
+Decision 2 is opt-in: `noul` can reach 0 and 1 and `score` confidence measures spread.
+Recalibrate application thresholds rather than silently redirecting Decision 1.
+
+### Gemini catalog `2026-12-18.1`
+
+`gemini-live-1` uses the existing Bidi audio gateway; `gemini-4-live` remains active.
+Configure media pricing and a reservation as for other Gemini Live conversations;
+per-minute examples are not reservation bounds. `gemini-transcribe-live-1` emits
+text only and is catalog metadata, not an executable file STT or audio-output route.
+
+The [Gemini 4 caching change](https://aistudio.google.com/docs/caching#gemini-4-caching-pricing-changes)
+is future-dated: from 2027-01-12, writes cost 1.25× tier base input, reads 0.05×,
+with a default minimum 5-minute TTL. Batch is excluded for now. Re-verify then;
+do not set a current cache-write rate from this announcement.
 
 ### Catalog precedence, cache slots and overrides
 

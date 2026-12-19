@@ -40,10 +40,9 @@ def _validate_route(route: dict) -> None:
 
 
 def credit_bound(input_rate: Decimal, margin_multiplier: Decimal, credit_per_usd: Decimal) -> Decimal:
-    # The Decision 1 card guarantees a maximum of 262,144 input tokens:
-    # https://aistudio.google.com/docs/models/gemini-decision-1
-    # Neither Decision 1 image token ceilings/default nor question framing is
-    # documented. The approximate Gemini 4/3 resolution table is not a Decision 1
+    # Both admitted Decision models have a documented 262,144-token input limit.
+    # Image token ceilings/defaults and question framing are not documented.
+    # The approximate Gemini 4/3 resolution table is not a Decisions
     # billing guarantee: https://aistudio.google.com/docs/media-resolution#token-counts
     # Reserve the whole documented window for every admitted request, not a guess.
     multiplier = margin_multiplier * credit_per_usd
@@ -115,7 +114,8 @@ def _probabilities(raw: object, keys) -> dict:
     return clean
 
 
-def validate_answers(raw: object, body: GeminiDecisionRequest) -> dict:
+def validate_answers(raw: object, body: GeminiDecisionRequest, *, api_model_name: str) -> dict:
+    noul_bounds = (0, 1) if api_model_name == "gemini-decision-2" else (0.01, 0.99)
     try:
         if not isinstance(raw, dict) or raw.keys() != body.questions.keys():
             raise ValueError
@@ -126,7 +126,7 @@ def validate_answers(raw: object, body: GeminiDecisionRequest) -> dict:
                 raise ValueError
             clean = {"type": question.type, "confidence": _number(answer.get("confidence"), 0, 1)}
             if question.type == "noul":
-                clean["noul"] = _number(answer.get("noul"), 0.01, 0.99)
+                clean["noul"] = _number(answer.get("noul"), *noul_bounds)
             elif question.type == "choice":
                 probabilities = _probabilities(answer.get("probabilities"), question.criteria.keys())
                 winner = answer.get("choice")
@@ -251,4 +251,5 @@ async def decide(*, route: dict, body: GeminiDecisionRequest, user_id: str, proj
         payer=payer,
         bound=bound, dispatch=lambda mark: transport(route, body, on_dispatch=mark), account=account,
     )
-    return {"model": route["model_name"], "answers": validate_answers(response.get("answers"), body), "usage": usage}
+    answers = validate_answers(response.get("answers"), body, api_model_name=route["api_model_name"])
+    return {"model": route["model_name"], "answers": answers, "usage": usage}
