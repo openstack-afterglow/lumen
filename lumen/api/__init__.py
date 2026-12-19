@@ -4,6 +4,7 @@
 """
 
 _ROUTERS = {
+    "chat_bootstrap_router": ".bootstrap",
     "chat_usage_router": ".usage",
     "chat_stats_router": ".stats",
     "chat_quotas_router": ".quotas",
@@ -15,6 +16,8 @@ _ROUTERS = {
     "chat_conversations_router": ".conversations",
     "chat_completions_router": ".completions",
     "chat_assets_router": ".assets",
+    "chat_embeddings_router": ".embeddings",
+    "chat_decisions_router": ".decisions",
     "chat_images_router": ".images",
     "chat_audio_router": ".audio",
     "chat_realtime_router": ".realtime",

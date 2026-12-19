@@ -4,33 +4,20 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
-from pydantic import BaseModel, ConfigDict, Field
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy.exc import SQLAlchemyError
 
-from lumen.auth import Principal, require_scopes
+from lumen.auth import Principal, credential_authority_snapshot, ensure_scopes, require_scopes
+from lumen.models.api_requests import ImageEditRequest, ImageGenerationRequest
 from lumen.models.chat_contracts import ChatRunDescriptor
-from lumen.services import assets, credit
+from lumen.services import assets, credit, image_gallery
 from lumen.services.conversation_store import ChatStorageUnavailable
 from lumen.services.durable_runs import errors as durable_errors
-from lumen.services.durable_runs.images import admit_image_run
+from lumen.services.durable_runs.images import admit_image_run, svg_author_scope
 from lumen.services.providers.errors import ProviderValidationError
 
 router = APIRouter()
-
-
-class ImageGenerationRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    model_id: str = Field(min_length=1, max_length=190)
-    provider_id: int | None = None
-    prompt: str = Field(min_length=1)
-    size: str = "auto"
-    quality: str = "auto"
-    n: int = Field(default=1, ge=1)
-
-
-class ImageEditRequest(ImageGenerationRequest):
-    input_asset_id: UUID
 
 
 def image_error(exc: Exception) -> HTTPException:
@@ -61,8 +48,15 @@ async def admit(
     idempotency_key: UUID,
     input_asset_id: UUID | None = None,
     api_provider: str | None = None,
+    required_scopes: tuple[str, ...] | None = None,
+    compat: bool = False,
 ) -> ChatRunDescriptor:
-    request = payload.model_dump(mode="json")
+    if payload.svg_model is not None:
+        ensure_scopes(principal, svg_author_scope(required_scopes))
+    domain = image_gallery.share_domain(principal)
+    if payload.share and not domain:
+        raise HTTPException(status_code=422, detail="image sharing requires an organization project")
+    request = payload.model_dump(mode="json", exclude={"model_row_id"} if payload.model_row_id is None else None)
     if api_provider is not None:
         request["provider_id"] = api_provider
     if input_asset_id is not None:
@@ -76,6 +70,11 @@ async def admit(
             client_request_id=str(idempotency_key),
             source=principal.get("source", "web"),
             api_key_id=principal.get("api_key_id"),
+            payer=principal.get("payer"),
+            required_scopes=required_scopes,
+            credential_authority=credential_authority_snapshot(principal),
+            image_share_domain_id=domain if payload.share else None,
+            image_owner_name=principal.get("keystone_user_name"),
         )
     except (
         durable_errors.DurableRunError,
@@ -85,6 +84,8 @@ async def admit(
         credit.QuotaExceeded,
         ProviderValidationError,
     ) as exc:
+        if compat and isinstance(exc, durable_errors.MediaModelAmbiguous):
+            raise HTTPException(status_code=409, detail="model_route_ambiguous") from exc
         raise image_error(exc) from exc
 
 
@@ -104,3 +105,54 @@ async def edit_image(
     principal: Principal = Depends(require_scopes("native:images:write", "native:assets:read")),
 ):
     return await admit(payload, principal=principal, idempotency_key=idempotency_key, input_asset_id=payload.input_asset_id)
+
+
+@router.get("/chat/images/gallery", response_model=image_gallery.GalleryPage, response_model_exclude_unset=True)
+async def list_image_gallery(
+    response: Response,
+    view: image_gallery.GalleryView = "shared",
+    limit: int = Query(default=24, ge=1, le=50),
+    before: str | None = Query(default=None, min_length=1, max_length=128),
+    principal: Principal = Depends(require_scopes("native:runs:read")),
+):
+    """List completed organization shares or the caller's own project images."""
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await image_gallery.list_items(principal, view=view, limit=limit, before=before)
+    except (durable_errors.DurableRunError, SQLAlchemyError) as exc:
+        raise image_error(exc) from exc
+
+
+@router.put("/chat/images/runs/{run_id}/share", response_model=image_gallery.GalleryItem,
+            response_model_exclude_unset=True)
+async def share_image_run(
+    run_id: UUID,
+    body: image_gallery.ShareImage,
+    response: Response,
+    principal: Principal = Depends(require_scopes("native:images:write")),
+):
+    """Publish or unpublish a completed image run owned by the caller's project."""
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        return await image_gallery.set_shared(principal, run_id=str(run_id), shared=body.shared)
+    except (durable_errors.DurableRunError, SQLAlchemyError) as exc:
+        raise image_error(exc) from exc
+
+
+@router.get("/chat/images/gallery/{run_id}/assets/{asset_id}", response_class=StreamingResponse)
+async def download_gallery_image(
+    run_id: UUID,
+    asset_id: UUID,
+    principal: Principal = Depends(require_scopes("native:runs:read")),
+):
+    """Stream one authorized generated output, never an input or unrelated asset."""
+    try:
+        download = await image_gallery.open_asset(principal, run_id=str(run_id), asset_id=str(asset_id))
+    except (durable_errors.DurableRunError, assets.AssetError, SQLAlchemyError) as exc:
+        raise image_error(exc) from exc
+    return StreamingResponse(download.chunks(), media_type=download.mime_type, headers={
+        "Cache-Control": "private, no-store",
+        "Content-Length": str(download.size_bytes),
+        "Content-Security-Policy": "default-src 'none'; sandbox",
+        "X-Content-Type-Options": "nosniff",
+    })
