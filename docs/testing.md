@@ -1,5 +1,21 @@
 # 테스트
 
+## Conversation list keyset paging (0.6.52)
+
+`perf/conversations-keyset` on `origin/dev` `1abcae0c`, 2026-12-20, CPython 3.12.13. Two disposable Compose stacks, each with `lumen-migrate --apply --no-schema-repair`: MariaDB 11.8.10 (`mariadb:11`, the Compose default) and MariaDB 10.11.20 (`LUMEN_TEST_MARIADB_IMAGE=mariadb:10.11`).
+
+- `test-passed`: `uv run pytest tests/test_chat_conversations_keyset.py tests/test_chat_conversations.py tests/test_chat_bootstrap.py tests/test_openapi_contract.py` 141 passed. The keyset file drives the ASGI route with an in-memory store that follows the store contract: 120 conversations at limit 50 by cursor equal the offset pages with no gap or duplicate, an all-equal-timestamp list at limit 5, the unchanged cursor-less call (same store keywords, same array body), 422 for malformed, tampered, payload-only, history-cursor, oversized and foreign user/project/domain cursors before any store call, 422 for `cursor` with a non-zero `offset`, the compiled MariaDB statement (owner and scope filter kept beside the keyset predicate, naive-UTC boundary, limit cap 200) and the OpenAPI parameter and header.
+- `test-passed` on both MariaDB versions: `pytest -m integration tests/integration/test_conversation_list_keyset.py tests/integration/test_domain_history.py` 5 passed. The new file seeds 120 visible rows (domain rows from two projects and legacy rows of the current project, seven rows per second) between another user's rows, a foreign domain and another project's legacy rows with the same timestamps. Cursor pages at limit 50, 40 and 3 equal the offset pages and the expected `(updated_at, id)` order. Another user's cursor and the same user's other-project cursor get 422. A store call positioned at another user's row returns only the caller's own later rows.
+- Timing (one user 5,000 rows, limit 50, offset 4,400, 60 runs each, p50; a `/tmp` script that is not committed). Rows read are the session `Handler_read%` sum for one execution. Every statement used an index in order (`Using where`, no filesort), and the previous statement, the offset statement with the `id` tie-break and the keyset statement returned the same 50 rows.
+
+| MariaDB (table rows) | List SQL, previous offset | List SQL, offset with tie-break | List SQL, keyset | Route function, offset → cursor |
+|---|---|---|---|---|
+| 11.8.10 (10,480) | 16.4 ms, 9,379 rows | 17.3 ms, 9,379 rows | 1.7 ms, 53 rows | 19.5 ms → 4.6 ms |
+| 10.11.20 (20,480) | 9.1 ms, 4,450 rows | 10.0 ms, 4,450 rows | 1.9 ms, 53 rows | 12.7 ms → 5.0 ms |
+
+- First page SQL kept its plan and rows read with the tie-break: 1.7 ms → 1.9 ms with 50 rows on 11.8.10, and 2.7 ms → 2.9 ms with 679 rows on 10.11.20. The route function includes title decryption and response validation; its first page took 4.4 ms and 6.1 ms.
+- Not verified: production data shape and scale, a live deployment, and whether the Afterglow BFF forwards `X-Next-Cursor`. No client uses the cursor yet.
+
 ## 0.6.21 domain-scope integration (`chore/ds-final-integration`)
 
 Integrated tree `feat/domain-scope-service-keys` (`3520ece`: migrations 036–040, Gemini compat, leaf image pricing, client-tool key policy, billing dispatch fixes) plus test-infra fixes, 2026-11-19, CPython 3.13 (host) / 3.12 (system image).

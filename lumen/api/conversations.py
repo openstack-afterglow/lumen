@@ -10,10 +10,11 @@ import base64
 import hashlib
 import hmac
 import json
+from datetime import datetime
 from decimal import Decimal
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field
 
 from lumen.auth import require_scopes
@@ -320,6 +321,82 @@ def _decode_history_cursor(cursor: str, *, conversation_id: str) -> dict:
     return decoded
 
 
+_NEXT_CURSOR_HEADER = "X-Next-Cursor"
+
+
+def _conversation_list_cursor_signature(
+    payload: bytes, *, user_id: str, project_id: str, domain_id: str | None
+) -> bytes:
+    """Bind a list position to the caller's visibility scope; the query still re-checks access."""
+    scope = json.dumps(["conversation-list-cursor", 1, user_id, project_id, domain_id], separators=(",", ":"))
+    secret = bytes.fromhex(get_settings().get_lumen_encryption_key)
+    return hmac.new(secret, scope.encode() + b"\n" + payload, hashlib.sha256).digest()
+
+
+def _encode_conversation_list_cursor(
+    *, updated_at: str, conversation_id: str, user_id: str, project_id: str, domain_id: str | None
+) -> str:
+    payload = json.dumps(
+        {"v": 1, "updated_at": updated_at, "id": conversation_id}, sort_keys=True, separators=(",", ":")
+    ).encode()
+    signature = _conversation_list_cursor_signature(
+        payload, user_id=user_id, project_id=project_id, domain_id=domain_id
+    )
+    encoded_payload = base64.urlsafe_b64encode(payload).rstrip(b"=").decode()
+    encoded_signature = base64.urlsafe_b64encode(signature).rstrip(b"=").decode()
+    return f"{encoded_payload}.{encoded_signature}"
+
+
+def _decode_conversation_list_cursor(
+    cursor: str, *, user_id: str, project_id: str, domain_id: str | None
+) -> tuple[datetime, str]:
+    if not cursor or len(cursor) > 512:
+        raise ValueError("invalid cursor")
+    try:
+        encoded_payload, encoded_signature = cursor.split(".", 1)
+        payload = base64.urlsafe_b64decode(encoded_payload + "=" * (-len(encoded_payload) % 4))
+        signature = base64.urlsafe_b64decode(encoded_signature + "=" * (-len(encoded_signature) % 4))
+        expected = _conversation_list_cursor_signature(
+            payload, user_id=user_id, project_id=project_id, domain_id=domain_id
+        )
+        if not hmac.compare_digest(signature, expected):
+            raise ValueError("invalid signature")
+        decoded = json.loads(payload)
+        if (
+            not isinstance(decoded, dict)
+            or set(decoded) != {"v", "updated_at", "id"}
+            or decoded["v"] != 1
+            or not isinstance(decoded["updated_at"], str)
+            or not isinstance(decoded["id"], str)
+            or not 0 < len(decoded["id"]) <= 64
+        ):
+            raise ValueError("invalid payload")
+        updated_at = datetime.fromisoformat(decoded["updated_at"])
+        if updated_at.tzinfo is None:
+            raise ValueError("invalid timestamp")
+    except (UnicodeDecodeError, ValueError, TypeError, json.JSONDecodeError) as exc:
+        raise ValueError("invalid cursor") from exc
+    return updated_at, decoded["id"]
+
+
+def _next_conversation_list_cursor(
+    rows: list, *, limit: int, user_id: str, project_id: str, domain_id: str | None
+) -> str | None:
+    """A full page may have a successor; a short page is the end of the list."""
+    if not rows or len(rows) < min(limit, 200):
+        return None
+    last = rows[-1]
+    if not isinstance(last, dict):
+        return None
+    updated_at, conversation_id = last.get("updated_at"), last.get("id")
+    if not isinstance(updated_at, str) or not isinstance(conversation_id, str):
+        return None
+    return _encode_conversation_list_cursor(
+        updated_at=updated_at, conversation_id=conversation_id,
+        user_id=user_id, project_id=project_id, domain_id=domain_id,
+    )
+
+
 def _map_error(exc: Exception) -> HTTPException:
     if isinstance(exc, (cs.ConversationNotFound, cs.WorkspaceNotFound)):
         return HTTPException(status_code=404, detail=str(exc))
@@ -374,20 +451,68 @@ async def set_conversation_workspace(
         raise _map_error(exc) from exc
 
 
-@router.get("/conversations", response_model=list[ConversationResponse])
+@router.get(
+    "/conversations",
+    response_model=list[ConversationResponse],
+    responses={
+        200: {
+            "headers": {
+                _NEXT_CURSOR_HEADER: {
+                    "description": (
+                        "Opaque cursor for the next page, sent when this page is full. "
+                        "Pass it back as `cursor`; absent on the last page."
+                    ),
+                    "schema": {"type": "string"},
+                }
+            }
+        }
+    },
+)
 async def list_conversations(
-    limit: int = 50, offset: int = 0, token_info: dict = Depends(require_scopes("native:conversations:read"))
+    limit: int = 50,
+    offset: int = 0,
+    cursor: Annotated[
+        str | None,
+        Query(
+            max_length=512,
+            description=(
+                "Opaque `X-Next-Cursor` value of the previous page (keyset pagination). "
+                "Bound to the caller's user, project and domain; cannot be combined with a non-zero `offset`."
+            ),
+        ),
+    ] = None,
+    response: Response = None,  # type: ignore[assignment]  # in-process callers (bootstrap) pass none
+    token_info: dict = Depends(require_scopes("native:conversations:read")),
 ):
+    """List the caller's conversations, newest `updated_at` first (ties by `id` descending).
+
+    The body is always a JSON array. `offset` paging stays supported; for deep lists pass the
+    `X-Next-Cursor` response header back as `cursor` instead. A malformed, tampered or
+    foreign-scope cursor, or a cursor with a non-zero `offset`, is rejected with 422.
+    """
+    scope = {
+        "user_id": token_info["user_id"],
+        "project_id": token_info["project_id"],
+        "domain_id": history_domain_id(token_info),
+    }
+    page = {"limit": limit, "offset": offset}
+    if cursor is not None:
+        if offset:
+            raise HTTPException(status_code=422, detail="cursor_and_offset_are_mutually_exclusive")
+        try:
+            # The cursor only positions the page; the store applies the same owner/scope filters.
+            page["after"] = _decode_conversation_list_cursor(cursor, **scope)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail="invalid_conversation_list_cursor") from exc
     try:
-        return await cs.list_conversations(
-            user_id=token_info["user_id"],
-            project_id=token_info["project_id"],
-            domain_id=history_domain_id(token_info),
-            limit=limit,
-            offset=offset,
-        )
+        rows = await cs.list_conversations(**scope, **page)
     except cs.ChatStorageUnavailable as exc:
         raise _map_error(exc) from exc
+    if response is not None:
+        next_cursor = _next_conversation_list_cursor(rows, limit=limit, **scope)
+        if next_cursor is not None:
+            response.headers[_NEXT_CURSOR_HEADER] = next_cursor
+    return rows
 
 
 @router.get("/conversations/search", response_model=list[ConversationResponse])

@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import uuid
-from datetime import UTC
+from datetime import UTC, datetime
 
 from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import OperationalError
@@ -237,23 +237,45 @@ async def create_conversation(
         raise ChatStorageUnavailable("chat DB 오류") from exc
 
 
+def _conversation_list_stmt(
+    *, user_id: str, project_id: str, domain_id: str | None, limit: int, offset: int,
+    after: tuple[datetime, str] | None,
+):
+    """Owner and scope filters always apply; ``after`` only narrows the page start."""
+    stmt = select(ChatConversation).where(
+        ChatConversation.user_id == user_id,
+        scope_clause(ChatConversation.domain_id, ChatConversation.project_id,
+                     domain_id=domain_id, project_id=project_id),
+    )
+    if after is not None:
+        updated_at, conversation_id = after
+        # DATETIME is stored as naive UTC; the driver ignores tzinfo when binding.
+        boundary = updated_at.astimezone(UTC).replace(tzinfo=None) if updated_at.tzinfo else updated_at
+        # ``<=`` keeps one index range on updated_at; the id comparison splits equal timestamps.
+        stmt = stmt.where(
+            ChatConversation.updated_at <= boundary,
+            or_(ChatConversation.updated_at < boundary, ChatConversation.id < conversation_id),
+        )
+    # id breaks updated_at ties (DATETIME has second precision), so offset and keyset pages agree.
+    stmt = stmt.order_by(ChatConversation.updated_at.desc(), ChatConversation.id.desc()).limit(min(limit, 200))
+    return stmt if after is not None else stmt.offset(max(offset, 0))
+
+
 async def list_conversations(
     *, user_id: str, project_id: str, limit: int = 50, offset: int = 0, domain_id: str | None = None,
+    after: tuple[datetime, str] | None = None,
 ) -> list[dict]:
-    """List the user's conversations in the verified domain and legacy origin."""
+    """List the user's conversations in the verified domain and legacy origin.
+
+    ``after`` is the exclusive ``(updated_at, id)`` position of the previous page's last row.
+    It replaces ``offset`` and never widens access: the same owner and scope filters run in SQL.
+    """
     factory = _require_db()
     try:
         async with factory() as session:
-            stmt = (
-                select(ChatConversation)
-                .where(
-                    ChatConversation.user_id == user_id,
-                    scope_clause(ChatConversation.domain_id, ChatConversation.project_id,
-                                 domain_id=domain_id, project_id=project_id),
-                )
-                .order_by(ChatConversation.updated_at.desc())
-                .limit(min(limit, 200))
-                .offset(max(offset, 0))
+            stmt = _conversation_list_stmt(
+                user_id=user_id, project_id=project_id, domain_id=domain_id,
+                limit=limit, offset=offset, after=after,
             )
             rows = (await session.execute(stmt)).scalars().all()
             return [_conv_public(r) for r in rows]

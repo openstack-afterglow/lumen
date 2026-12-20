@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.52 — 2026-12-20 (release preparation; not deployed)
+
+- **대화 목록 keyset 페이지 / Conversation list keyset paging:** `GET /v1/conversations`가 선택적 `cursor` query를 받는다. 응답이 `limit`만큼 차면 `X-Next-Cursor` 헤더에 다음 page의 opaque cursor를 싣고, 그 값을 `cursor`로 보내면 `OFFSET` 없이 `(updated_at, id)` 위치에서 이어 읽는다. 본문은 그대로 JSON 배열이고 `limit`/`offset` 호출도 그대로 동작한다. 로컬 일회용 DB(한 사용자 5,000건, 50건 page, offset 4,400)에서 목록 SQL p50은 MariaDB 11.8에서 16.4 ms → 1.7 ms(읽은 행 9,379 → 53), 10.11에서 9.1 ms → 1.9 ms(4,450 → 53)였고, route 함수 전체는 19.5 ms → 4.6 ms, 12.7 ms → 5.0 ms였다. 첫 page는 차이가 없다. / Optional `cursor` plus an `X-Next-Cursor` response header; the JSON array body and `limit`/`offset` calls are unchanged. Deep pages read about one page of rows instead of the whole prefix.
+- **순서·보안 / Order and security:** 목록 정렬에 `id` 내림차순 tie-break를 더해 같은 초에 갱신된 대화가 page 경계에서 빠지거나 겹치지 않는다(offset 호출 포함). Cursor는 HMAC으로 서명되고 호출자의 user·project·domain에 묶이며, cursor가 있어도 SQL은 같은 owner/scope filter를 다시 적용한다. 잘못되었거나 다른 범위의 cursor는 422 `invalid_conversation_list_cursor`, `cursor`와 0이 아닌 `offset` 동시 사용은 422 `cursor_and_offset_are_mutually_exclusive`다. / Ties break on `id`; cursors are signed, scope-bound and never replace the SQL authorization filters.
+- **DB 영향 / Database impact:** 없음 / None. 기존 index `(user_id, updated_at)`·`(domain_id, user_id, updated_at)`를 그대로 쓴다.
+
 ## 0.6.49 — 2026-12-19 (release preparation; not deployed)
 
 - **Gemini 카탈로그 / Gemini catalog `2026-12-18.1`:** `gemini-helium`과 Perplexity `google/gemini-helium`을 추가했다. `gemini-live-1`은 기존 Bidi 오디오 경로, `gemini-decision-2`는 Decisions 경로에서 사용한다. Decision 2의 `noul`은 0과 1도 허용하며 Decision 1의 범위는 유지한다. `gemini-transcribe-live-1`은 스트리밍 전사 정보만 등록한다. / Adds Helium, Live 1, Decision 2 and catalog-only live transcription; existing model selections do not change.

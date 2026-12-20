@@ -568,6 +568,14 @@ API 키 발급·목록·이름·owner 한도 관리는 Keystone-only이며 curre
 
 OAuth는 opt-in과 별개다. 승인 후 기존 Keystone-only `POST /v1/mcp-servers/{id}/oauth/start`와 PKCE browser 연결을 완료해야 matching current token으로 실행하며 opt-in만 된 연결 대기 상태도 비활성화할 수 있다. Direct 사용자 MCP CRUD·administrator global CRUD는 유지한다. Migration026은 기존 global 서버의 owner approval을 backfill하지 않는다.
 
+## Conversation list paging
+
+`GET /v1/conversations`는 호출자의 대화를 `updated_at` 내림차순, 같은 시각은 `id` 내림차순으로 반환한다. 본문은 항상 `ConversationResponse` JSON 배열이며 `limit`(기본 50, 최대 200으로 절단)와 `offset`(기본 0) 호출은 그대로 동작한다. `updated_at`은 초 단위라 동률이 흔하므로 `id` tie-break가 offset과 cursor 양쪽의 순서를 고정한다.
+
+깊은 목록은 offset 대신 keyset을 쓴다. 응답이 `limit`만큼 찼으면 `X-Next-Cursor` 응답 헤더가 붙고, 그 값을 다음 요청의 `cursor` query로 그대로 돌려보낸다. 헤더가 없으면 마지막 page다(목록 길이가 `limit`의 배수면 빈 배열인 page가 한 번 더 온다). `cursor`가 없는 요청과 `offset` 요청도 같은 헤더를 받으므로 어느 page에서든 keyset으로 넘어갈 수 있다. `GET /v1/bootstrap`의 `conversations` 항목은 본문만 담으므로 cursor는 이 route에서 받는다.
+
+Cursor는 `base64url(payload).base64url(HMAC-SHA256)` 형태의 opaque 값이고(512자 이하) 마지막 항목의 `(updated_at, id)`를 담는다. 서명은 호출자의 user, project, 검증된 domain에 묶인다. 위치만 정할 뿐 권한이 아니다: cursor 요청에도 목록 SQL은 같은 owner/domain/legacy-project filter를 다시 적용한다. malformed·변조·다른 user/project/domain의 cursor는 422 `invalid_conversation_list_cursor`, `cursor`와 0이 아닌 `offset`을 함께 보내면 422 `cursor_and_offset_are_mutually_exclusive`다. Cursor에는 만료가 없다. 변경이 없는 목록에서는 누락·중복이 없다. 탐색 중 대화가 갱신되면 `updated_at`이 바뀌어 목록 맨 앞으로 이동한다. 이미 읽은 대화는 다시 나오지 않고, 아직 읽지 않은 구간에 있던 대화는 그 탐색에서 빠지므로 첫 page를 다시 읽어야 보인다(offset paging은 같은 상황에서 뒤 항목이 한 칸씩 밀려 중복된다). 브라우저가 다른 origin에서 직접 호출한다면 이 헤더를 읽기 위해 `Access-Control-Expose-Headers`가 필요하고, BFF는 헤더를 그대로 전달해야 한다.
+
 ## Active-path message history
 
 `GET /v1/conversations/{conversation_id}/messages`는 immutable parent graph 전체가 아니라 `chat_conversation_active_path`의 현재 root-to-leaf projection을 읽는다. `anchor=latest|first`와 `limit=1..100` 또는 응답이 반환한 단일 opaque `cursor`를 사용하며 `anchor`와 `cursor`를 함께 보낼 수 없다. Cursor는 conversation, projection revision, direction, exclusive position을 HMAC으로 묶는다. 정상 page는 항상 root-to-leaf 순서이며 `history_revision`, `has_before`, `has_after`, `before_cursor`, `after_cursor`, `active_leaf_id`를 반환한다. Branch 변경으로 revision이 달라진 cursor는 409 `history_revision_changed`; malformed/tampered/cross-conversation cursor는 422다.
