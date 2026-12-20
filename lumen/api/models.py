@@ -15,6 +15,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response
 from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_core import PydanticCustomError
 
+from lumen.api.public_errors import ErrorDetailResponse, storage_unavailable_detail
 from lumen.auth import require_admin
 from lumen.services import model_discovery
 from lumen.services.native_catalog import ModelKind, catalog_response, validate_embedding_metadata
@@ -595,7 +596,7 @@ class MemoryModelRequest(BaseModel):
 
 
 def _map_storage(exc: Exception) -> HTTPException:
-    return HTTPException(status_code=503, detail=str(exc))
+    return HTTPException(status_code=503, detail=storage_unavailable_detail(exc, surface="admin_models"))
 
 
 def _map_subscription_error(exc: Exception) -> HTTPException:
@@ -642,7 +643,15 @@ async def list_provider_billing():
         raise _map_storage(exc) from exc
 
 
-@router.post("/admin/providers", response_model=ProviderResponse, status_code=201)
+@router.post(
+    "/admin/providers",
+    response_model=ProviderResponse,
+    status_code=201,
+    responses={
+        400: {"model": ErrorDetailResponse, "description": "Provider configuration was rejected"},
+        503: {"model": ErrorDetailResponse, "description": "Chat storage is unavailable"},
+    },
+)
 async def create_provider(payload: ProviderCreateRequest):
     try:
         return await repository.create_provider(**payload.model_dump())

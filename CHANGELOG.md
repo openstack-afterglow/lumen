@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.51 — 2026-12-21 (release preparation; not deployed)
+
+- **저장소 503 본문 / Storage 503 bodies:** 관리자 provider·model API와 메모리 API가 저장소 예외의 `str(exc)`를 503 `detail`로 그대로 내보내던 경로를 `lumen/api/public_errors.py`의 고정 문구 허용 목록으로 바꿨다. 지금까지 쓰던 고정 문구(`chat DB 오류` 등)와 상태 코드는 그대로이고, 목록에 없는 문구는 `chat DB 를 사용할 수 없습니다`로 바뀐다. 현재 코드의 생성 지점은 모두 고정 문구여서 실제 유출은 확인되지 않았다. 로그에는 메시지 없이 예외 클래스와 코드 위치만 남긴다. / Storage 503 details come from a fixed allowlist instead of arbitrary exception text; existing messages and status codes are unchanged.
+- **OpenAPI:** `POST /v1/admin/providers`에 400·503, `GET /v1/runs/{run_id}/children`에 404·503을 `ErrorDetailResponse`(`{"detail": string}`)로 문서화했다. 런타임 동작은 바뀌지 않는다. / Documents statuses these two routes already returned; no runtime change.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.50 — 2026-12-20 (release preparation; not deployed)
 
 - **빠른 sandbox MCP 도구의 0.5초 대기 제거 / No fixed 500 ms wait for fast sandbox MCP tools:** Kubernetes sandbox의 MCP 실행은 제출 응답이 `reserved`이면 첫 상태 확인 전에 항상 0.5초를 기다려, 바로 끝나는 도구도 약 0.5초가 더 걸렸다. 이제 0.05초, 0.15초, 0.3초 뒤에 차례로 확인하고 그다음부터 기존 0.5초 주기를 쓴다(`lumen/services/sandbox_binding.py`의 `_status_poll_delays`). 세 대기의 합이 0.5초여서 이후 확인 간격은 이전과 같고, 0.2초보다 오래 걸리는 실행은 상태 확인이 2회 늘어난다(그 2회의 왕복 시간만큼만 확인이 늦어질 수 있다). 확인마다 받는 capability·mTLS 검증, 제출 1회, 기한·취소·`indeterminate` 처리는 바뀌지 않았다. `run_code` 경로는 그대로다. / A `reserved` MCP execution is now checked after 0.05 s, 0.15 s and 0.3 s, then every 0.5 s as before; executions longer than 0.2 s cost two more status polls. Per-poll authorization, the single submit and deadline handling are unchanged.

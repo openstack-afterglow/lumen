@@ -15,6 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
+from lumen.api.public_errors import ErrorDetailResponse
 from lumen.auth import Principal, require_admin, require_scopes
 from lumen.config import get_settings
 from lumen.crypto import decrypt_chat_content
@@ -86,7 +87,13 @@ def _child_summary(run: ChatRun, call: ChatDelegationCall | None) -> dict[str, A
     }
 
 
-@router.get("/runs/{run_id}/children")
+@router.get(
+    "/runs/{run_id}/children",
+    responses={
+        404: {"model": ErrorDetailResponse, "description": "Run does not exist or is not owned by the caller"},
+        503: {"model": ErrorDetailResponse, "description": "Chat storage is unavailable"},
+    },
+)
 async def list_children(
     run_id: str,
     cursor: str | None = Query(default=None, max_length=512),
