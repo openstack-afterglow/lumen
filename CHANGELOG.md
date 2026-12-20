@@ -2,11 +2,17 @@
 
 ## Unreleased
 
-## 0.6.52 — 2026-12-20 (release preparation; not deployed)
+## 0.6.52 — 2026-12-21 (release preparation; not deployed)
 
 - **대화 목록 keyset 페이지 / Conversation list keyset paging:** `GET /v1/conversations`가 선택적 `cursor` query를 받는다. 응답이 `limit`만큼 차면 `X-Next-Cursor` 헤더에 다음 page의 opaque cursor를 싣고, 그 값을 `cursor`로 보내면 `OFFSET` 없이 `(updated_at, id)` 위치에서 이어 읽는다. 본문은 그대로 JSON 배열이고 `limit`/`offset` 호출도 그대로 동작한다. 로컬 일회용 DB(한 사용자 5,000건, 50건 page, offset 4,400)에서 목록 SQL p50은 MariaDB 11.8에서 16.4 ms → 1.7 ms(읽은 행 9,379 → 53), 10.11에서 9.1 ms → 1.9 ms(4,450 → 53)였고, route 함수 전체는 19.5 ms → 4.6 ms, 12.7 ms → 5.0 ms였다. 첫 page는 차이가 없다. / Optional `cursor` plus an `X-Next-Cursor` response header; the JSON array body and `limit`/`offset` calls are unchanged. Deep pages read about one page of rows instead of the whole prefix.
 - **순서·보안 / Order and security:** 목록 정렬에 `id` 내림차순 tie-break를 더해 같은 초에 갱신된 대화가 page 경계에서 빠지거나 겹치지 않는다(offset 호출 포함). Cursor는 HMAC으로 서명되고 호출자의 user·project·domain에 묶이며, cursor가 있어도 SQL은 같은 owner/scope filter를 다시 적용한다. 잘못되었거나 다른 범위의 cursor는 422 `invalid_conversation_list_cursor`, `cursor`와 0이 아닌 `offset` 동시 사용은 422 `cursor_and_offset_are_mutually_exclusive`다. / Ties break on `id`; cursors are signed, scope-bound and never replace the SQL authorization filters.
 - **DB 영향 / Database impact:** 없음 / None. 기존 index `(user_id, updated_at)`·`(domain_id, user_id, updated_at)`를 그대로 쓴다.
+
+## 0.6.51 — 2026-12-21 (release preparation; not deployed)
+
+- **저장소 503 본문 / Storage 503 bodies:** 관리자 provider·model API와 메모리 API가 저장소 예외의 `str(exc)`를 503 `detail`로 그대로 내보내던 경로를 `lumen/api/public_errors.py`의 고정 문구 허용 목록으로 바꿨다. 지금까지 쓰던 고정 문구(`chat DB 오류` 등)와 상태 코드는 그대로이고, 목록에 없는 문구는 `chat DB 를 사용할 수 없습니다`로 바뀐다. 현재 코드의 생성 지점은 모두 고정 문구여서 실제 유출은 확인되지 않았다. 로그에는 메시지 없이 예외 클래스와 코드 위치만 남긴다. / Storage 503 details come from a fixed allowlist instead of arbitrary exception text; existing messages and status codes are unchanged.
+- **OpenAPI:** `POST /v1/admin/providers`에 400·503, `GET /v1/runs/{run_id}/children`에 404·503을 `ErrorDetailResponse`(`{"detail": string}`)로 문서화했다. 런타임 동작은 바뀌지 않는다. / Documents statuses these two routes already returned; no runtime change.
+- **DB 영향 / Database impact:** 없음 / None.
 
 ## 0.6.50 — 2026-12-20 (release preparation; not deployed)
 
