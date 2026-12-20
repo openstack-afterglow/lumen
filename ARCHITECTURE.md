@@ -702,9 +702,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "62e877ea5a00aea9997aaacf7abd8b2c25411d5621a2e746617f6ad71344273b",
-  "reviewed_at": "2026-12-20T20:22:23Z",
-  "summary": "0.6.51 (merged origin/dev 0.6.50 sandbox poll backoff, re-bumped): reviewed lumen/api/models.py, lumen/api/memory.py, lumen/api/agent_runtime.py and every ChatStorageUnavailable raise site (all fixed literals). New lumen/api/public_errors.py returns storage 503 detail only from a fixed-message allowlist, otherwise a generic detail, and logs class/location via safe_trace. POST /v1/admin/providers documents 400/503 and GET /v1/runs/{run_id}/children documents 404/503 with ErrorDetailResponse. No status code, schema, migration, dependency or deploy behaviour change; Kolla default tag follows the version. test-passed only."
+  "source_sha256": "44f3c4d0ae39432df95a5b8af2ea9426fe7306b8b22a3fbbbd3a2d09006049a0",
+  "reviewed_at": "2026-12-20T21:07:01Z",
+  "summary": "0.6.53: lumen/worker.py _next_run_ids runs the registration-filtered SQL candidate poll before Redis BRPOP, returns at once only for a queued run the previous pass did not hand to the claim (offered), and replaces the single BRPOP(timeout=1) with up to five 200 ms waits, each followed by the same poll (hint first, de-duplicated). A run still queued after it was offered is handed out again only when the pass ends, about once a second as before; a Redis failure ends the pass empty. Claim transaction, lease/fence, routing filters, stale recovery, maintenance cadence, API and SSE unchanged. No schema, migration, dependency or deploy change beyond the version default. origin/dev 0.6.50 (sandbox_binding status poll delays) and 0.6.51 (api/public_errors fixed 503 details) merged unchanged. Worker discovery text in ARCHITECTURE.md and docs/operations.md updated; tests in tests/test_chat_worker.py."
 }
 ```
 <!-- architecture-review:end -->
