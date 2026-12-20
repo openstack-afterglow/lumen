@@ -2,9 +2,15 @@
 
 ## Unreleased
 
-## 0.6.53 — 2026-12-20 (release preparation; not deployed)
+## 0.6.53 — 2026-12-21 (release preparation; not deployed)
 
 - **힌트 유실 시 대기열 지연 / Queue delay when a wake hint is lost:** 유휴 워커는 SQL 후보 조회보다 먼저 `BRPOP(timeout=1)`을 실행해, Redis 힌트가 유실되면 이미 queued로 커밋된 런도 최대 약 1초 뒤에야 가져갔다(로컬 실측 커밋→claim 17 ms → 990 ms, 첫 텍스트 294 ms → 1,291 ms). 이제 빈 슬롯이 있으면 SQL 후보를 먼저 조회하고, 새 후보가 없을 때만 200 ms `BRPOP`을 최대 5번 기다리며 매번 다시 조회한다. 스텁 루프 측정에서 힌트 유실 시 발견 지연은 997 ms → 195 ms(유휴 `BRPOP` 시작 직후 커밋), 중앙값 687 ms → 87 ms·p90 1,067 ms → 186 ms(임의 시점 커밋 60회)였다. 실제 MariaDB·Redis 측정은 하지 않았다. claim 트랜잭션, lease/fence, 등록·클래스·풀·프로토콜·배치 필터, 힌트 우선 중복 제거는 그대로다. 직전에 이미 claim에 넘겼는데 아직 queued인 런(claim이 거절된 경우 등)은 이전처럼 약 1초에 한 번만 다시 시도하고 SQL을 연속 실행하지 않는다. 유휴 워커 한 개의 후보 조회는 초당 약 0.85회에서 약 5회로 늘고, stale 복구·유지보수·heartbeat 주기는 그대로다. SQL 조회로 먼저 가져간 런의 힌트는 Redis에 남아 나중에 claim이 한 번 거절된다. / An idle worker now runs the filtered SQL candidate scan before blocking on Redis and waits in 200 ms `BRPOP` slices with a scan after each, so a queued run whose hint was lost is found in about 200 ms instead of about one second (stubbed-loop measurement; not measured on MariaDB/Redis). Claim transaction, lease/fence, routing filters and de-duplication are unchanged. A run that is still queued after it was handed to the claim is retried about once a second as before, never back to back. An idle worker's candidate scan rises from about 0.85 to about 5 per second; stale recovery, maintenance and heartbeat cadence do not change. The hint of a run found by the scan stays in Redis and costs one refused claim later.
+- **DB 영향 / Database impact:** 없음 / None.
+
+## 0.6.51 — 2026-12-21 (release preparation; not deployed)
+
+- **저장소 503 본문 / Storage 503 bodies:** 관리자 provider·model API와 메모리 API가 저장소 예외의 `str(exc)`를 503 `detail`로 그대로 내보내던 경로를 `lumen/api/public_errors.py`의 고정 문구 허용 목록으로 바꿨다. 지금까지 쓰던 고정 문구(`chat DB 오류` 등)와 상태 코드는 그대로이고, 목록에 없는 문구는 `chat DB 를 사용할 수 없습니다`로 바뀐다. 현재 코드의 생성 지점은 모두 고정 문구여서 실제 유출은 확인되지 않았다. 로그에는 메시지 없이 예외 클래스와 코드 위치만 남긴다. / Storage 503 details come from a fixed allowlist instead of arbitrary exception text; existing messages and status codes are unchanged.
+- **OpenAPI:** `POST /v1/admin/providers`에 400·503, `GET /v1/runs/{run_id}/children`에 404·503을 `ErrorDetailResponse`(`{"detail": string}`)로 문서화했다. 런타임 동작은 바뀌지 않는다. / Documents statuses these two routes already returned; no runtime change.
 - **DB 영향 / Database impact:** 없음 / None.
 
 ## 0.6.50 — 2026-12-20 (release preparation; not deployed)
