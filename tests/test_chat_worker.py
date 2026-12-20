@@ -589,3 +589,222 @@ async def test_controller_drain_stops_claims_without_cancelling_admitted_work(mo
         finish.set()
         await task
     assert not loop.active
+
+
+_HINT_KEYS = ["afterglow:chat:runs:online_text:fixed", "afterglow:chat:runs:online_media:fixed"]
+
+
+class _Discovery:
+    """Stubbed queued-row poll and Redis hint list on one fake clock.
+
+    An empty ``BRPOP`` advances the clock by its timeout; a queued row is visible to
+    the poll from its commit time. ``events`` records every poll and every awaited wait.
+    """
+
+    def __init__(self, monkeypatch, *, rows=(), hints=(), redis_error: str | None = None) -> None:
+        self.now = 0.0
+        self.rows = list(rows)  # (commit time, run id), oldest first
+        self.hints = list(hints)  # (arrival delay, value) delivered by the next BRPOP
+        self.redis_error = redis_error
+        self.events: list[tuple[str, float]] = []
+        self.brpop_calls: list[tuple[list[str], float]] = []
+        self.poll_limits: list[int] = []
+        monkeypatch.setattr(chat_worker, "queued_run_ids", self.queued_run_ids)
+        monkeypatch.setattr(chat_worker, "_get_redis", self.get_redis)
+
+    @property
+    def poll_times(self) -> list[float]:
+        return [round(at, 3) for kind, at in self.events if kind == "poll"]
+
+    async def queued_run_ids(self, *, registration_id: str, limit: int = 4) -> list[str]:
+        assert registration_id == "registration-1"
+        self.events.append(("poll", self.now))
+        self.poll_limits.append(limit)
+        return [run_id for committed_at, run_id in self.rows if committed_at <= self.now][:limit]
+
+    async def get_redis(self):
+        if self.redis_error == "connect":
+            raise ConnectionError("redis unavailable")
+        return self
+
+    async def brpop(self, keys, timeout=0):
+        self.brpop_calls.append((keys, timeout))
+        if self.redis_error == "command":
+            raise ConnectionError("redis unavailable")
+        if self.hints:
+            delay, value = self.hints.pop(0)
+            assert delay <= timeout
+            self.now += delay
+            self.events.append(("hint", self.now))
+            return keys[0].encode(), value
+        self.now += timeout
+        self.events.append(("wait", self.now))
+        return None
+
+
+async def _discover(limit: int = 4) -> list[str]:
+    return await chat_worker._next_run_ids(limit, registration_id="registration-1", hint_keys=_HINT_KEYS)
+
+
+@pytest.mark.parametrize("redis_error", [None, "connect"])
+async def test_queued_run_without_hint_is_found_before_any_redis_wait(monkeypatch, redis_error):
+    """A row that is already queued must not wait for a Redis hint that was lost."""
+    discovery = _Discovery(monkeypatch, rows=[(0.0, "run-1"), (0.0, "run-2")], redis_error=redis_error)
+
+    assert await _discover(limit=2) == ["run-1", "run-2"]
+
+    assert discovery.now == 0.0
+    assert discovery.brpop_calls == []
+    assert discovery.poll_times == [0.0] and discovery.poll_limits == [2]
+
+
+@pytest.mark.parametrize("committed_at", [0.01, 0.2, 0.35, 0.99])
+async def test_run_queued_during_idle_wait_with_lost_hint_is_found_within_one_short_wait(monkeypatch, committed_at):
+    """An idle worker blocked on Redis re-polls SQL after each short wait, not after one second."""
+    discovery = _Discovery(monkeypatch, rows=[(committed_at, "run-1")])
+
+    assert await _discover() == ["run-1"]
+
+    assert discovery.now - committed_at <= 0.2 + 1e-9
+    assert all(timeout == 0.2 for _keys, timeout in discovery.brpop_calls)
+    assert [keys for keys, _timeout in discovery.brpop_calls] == [_HINT_KEYS] * len(discovery.brpop_calls)
+
+
+@pytest.mark.parametrize("hint", [b"run-2", "run-2"])
+async def test_hint_still_leads_the_filtered_poll_and_is_deduplicated(monkeypatch, hint):
+    """With a hint the pass is unchanged: one BRPOP, then the DB poll, hint first, no duplicates."""
+    discovery = _Discovery(monkeypatch, rows=[(0.05, "run-1"), (0.05, "run-2")], hints=[(0.05, hint)])
+
+    assert await _discover() == ["run-2", "run-1"]
+
+    assert discovery.brpop_calls == [(_HINT_KEYS, 0.2)]
+    assert [kind for kind, _at in discovery.events] == ["poll", "hint", "poll"]
+    assert discovery.now == 0.05
+
+
+async def test_hint_the_poll_does_not_return_is_still_handed_to_the_claim(monkeypatch):
+    """Discovery never filters a hint itself; the claim transaction re-checks every gate."""
+    discovery = _Discovery(monkeypatch, hints=[(0.0, b"run-elsewhere")])
+
+    assert await _discover() == ["run-elsewhere"]
+    assert len(discovery.brpop_calls) == 1
+
+
+async def test_idle_discovery_waits_between_polls_and_stays_bounded(monkeypatch):
+    """No work: every re-poll follows one awaited 200 ms Redis wait and the pass ends after a second."""
+    discovery = _Discovery(monkeypatch)
+
+    assert await _discover() == []
+
+    assert [kind for kind, _at in discovery.events] == ["poll", *["wait", "poll"] * 5]
+    assert discovery.poll_times == [0.0, 0.2, 0.4, 0.6, 0.8, 1.0]
+    assert discovery.brpop_calls == [(_HINT_KEYS, 0.2)] * 5
+
+
+@pytest.mark.parametrize("redis_error", ["connect", "command"])
+async def test_redis_failure_ends_the_pass_instead_of_spinning_on_the_database(monkeypatch, redis_error):
+    """Without a real Redis wait the pass polls once and leaves pacing to the caller's idle sleep."""
+    discovery = _Discovery(monkeypatch, redis_error=redis_error)
+
+    assert await _discover() == []
+
+    assert discovery.poll_times == [0.0]
+    assert len(discovery.brpop_calls) == (1 if redis_error == "command" else 0)
+
+
+async def test_undecodable_hint_is_dropped_without_failing_discovery(monkeypatch):
+    discovery = _Discovery(monkeypatch, hints=[(0.0, b"\xff\xfe")])
+
+    assert await _discover() == []
+    assert discovery.poll_times == [0.0]
+
+
+async def test_no_hint_keys_polls_once_without_redis(monkeypatch):
+    discovery = _Discovery(monkeypatch, redis_error="connect")
+
+    assert await chat_worker._next_run_ids(4, registration_id="registration-1", hint_keys=[]) == []
+    assert discovery.poll_times == [0.0] and discovery.brpop_calls == []
+
+
+async def test_full_slots_neither_poll_nor_wait_on_redis(monkeypatch):
+    """No free slot: the unchanged 500 ms pause, no SQL scan and no Redis command."""
+    discovery = _Discovery(monkeypatch, rows=[(0.0, "run-1")], hints=[(0.0, b"run-1")])
+    slept: list[float] = []
+
+    async def record_sleep(delay):
+        slept.append(delay)
+
+    monkeypatch.setattr(chat_worker.asyncio, "sleep", record_sleep)
+
+    assert await _discover(limit=0) == []
+    assert slept == [0.5]
+    assert discovery.events == [] and discovery.brpop_calls == []
+
+
+async def test_worker_dispatches_queued_run_with_lost_hint_before_any_redis_wait(monkeypatch):
+    """Claim loop: a queued row reaches ``execute_queued_run`` although no hint ever arrives."""
+    _patch_serve_dependencies(monkeypatch, _FakeCheckpointer(), worker_workload_classes=["online_media"])
+    discovery = _Discovery(monkeypatch, rows=[(0.0, "run-1")])
+    executed: list[tuple[str, str | None]] = []
+    polls = 0
+    poll_rows = discovery.queued_run_ids
+
+    async def poll_once_then_stop(*, registration_id: str, limit: int = 4) -> list[str]:
+        nonlocal polls
+        polls += 1
+        if polls > 1:
+            raise asyncio.CancelledError
+        return await poll_rows(registration_id=registration_id, limit=limit)
+
+    async def execute_run(run_id: str, *, owner: str, registration_id: str | None = None) -> bool:
+        executed.append((run_id, registration_id))
+        return True
+
+    async def close_db():
+        return None
+
+    monkeypatch.setattr(chat_worker, "queued_run_ids", poll_once_then_stop)
+    monkeypatch.setattr(chat_worker, "execute_queued_run", execute_run)
+    monkeypatch.setattr("lumen.db.close_db", close_db)
+
+    with pytest.raises(asyncio.CancelledError):
+        await chat_worker.serve()
+
+    assert executed == [("run-1", "registration-1")]
+    assert discovery.brpop_calls == [] and discovery.now == 0.0
+    assert discovery.poll_limits == [4]
+
+
+async def test_idle_worker_loop_never_polls_twice_without_a_bounded_wait(monkeypatch):
+    """Claim loop with no work: polls are at most 200 ms apart and never back to back."""
+    _patch_serve_dependencies(monkeypatch, _FakeCheckpointer(), worker_workload_classes=["online_media"])
+    discovery = _Discovery(monkeypatch)
+    real_sleep = asyncio.sleep
+    idle_sleeps = 0
+
+    async def idle_sleep(delay):
+        nonlocal idle_sleeps
+        assert delay == 0.2
+        idle_sleeps += 1
+        if idle_sleeps > 2:
+            raise asyncio.CancelledError
+        discovery.now += delay
+        discovery.events.append(("sleep", discovery.now))
+        await real_sleep(0)
+
+    async def close_db():
+        return None
+
+    monkeypatch.setattr(chat_worker.asyncio, "sleep", idle_sleep)
+    monkeypatch.setattr("lumen.db.close_db", close_db)
+
+    with pytest.raises(asyncio.CancelledError):
+        await chat_worker.serve()
+
+    kinds = [kind for kind, _at in discovery.events]
+    one_pass = ["poll", *["wait", "poll"] * 5, "sleep"]
+    assert kinds == one_pass * 2 + one_pass[:-1]
+    assert all(kinds[index] != kinds[index + 1] for index in range(len(kinds) - 1))
+    gaps = [later - earlier for earlier, later in zip(discovery.poll_times, discovery.poll_times[1:], strict=False)]
+    assert gaps and max(gaps) <= 0.2 + 1e-9
+    assert discovery.brpop_calls == [(["afterglow:chat:runs:online_media:fixed"], 0.2)] * 15

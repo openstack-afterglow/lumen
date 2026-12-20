@@ -494,7 +494,7 @@ Kolla 역할은 API·worker·controller의 `LUMEN_LOG_DIRECTORY=/var/log/kolla/l
 
 ## Queue, lease, recovery
 
-API는 MariaDB journal에 run을 commit한 뒤 run의 class/pool hint key `afterglow:chat:runs:{workload_class}:{pool_id|fixed}`에 best-effort wakeup을 보낸다. Redis는 authoritative queue가 아니다. Worker는 hint가 없어도 매 loop에서 자기 registration의 class/pool/protocol/plugin 조건으로 DB를 polling한다. 이전 전역 `afterglow:chat:runs` key는 더 이상 사용하지 않는다.
+API는 MariaDB journal에 run을 commit한 뒤 run의 class/pool hint key `afterglow:chat:runs:{workload_class}:{pool_id|fixed}`에 best-effort wakeup을 보낸다. Redis는 authoritative queue가 아니다. Worker는 hint가 없어도 매 loop에서 자기 registration의 class/pool/protocol/plugin 조건으로 DB를 polling한다. 0.6.53부터 빈 slot이 있으면 이 polling을 Redis 대기보다 먼저 실행하고, 후보가 없을 때만 200 ms `BRPOP`을 최대 5회 기다리며 매번 다시 polling한다. Hint가 유실된 queued run의 발견 지연은 약 1초에서 약 200 ms로 줄고(`test-passed`: fake clock 단위 테스트와 스텁 루프 측정 1,006 ms → 205 ms; 실제 MariaDB·Redis에서는 `live-verified` 아님), 유휴 worker 한 개의 후보 조회는 초당 약 0.8회에서 5회가 된다. Stale recovery와 maintenance 주기, claim 재검증은 바뀌지 않는다. Redis가 실패하면 대기 없이 돌아가 기존 200 ms idle sleep 간격으로 polling한다. 이전 전역 `afterglow:chat:runs` key는 더 이상 사용하지 않는다.
 
 `worker_workload_classes`(`WORKER_WORKLOAD_CLASSES`)의 고정 기본값은 `["online_text","online_media"]`다. Batch를 고정 환경에서 실행하려면 별도 process에 `["batch"]`만 설정한다. `batch`는 online class와 함께 둘 수 없고 `realtime`은 worker class가 아니다. Runtime-disabled admission은 `worker_pool_id IS NULL`인 fixed run만 만든다. Managed admission은 설정된 class→pool의 persisted pool row를 사용하며 다른 pool이나 fixed worker로 fallback하지 않는다. Title/memory/outbox/workspace/input-expiry/temp-purge maintenance는 online_text worker만 실행한다. Online text worker를 0으로 두면 이 maintenance가 멈춘다.
 

@@ -49,23 +49,40 @@ def _log_run_id(run_id: str) -> str:
         return "invalid"
 
 
+# An idle discovery pass still lasts about one second, but as short Redis waits with a DB
+# poll after each one: a queued run whose hint was lost is seen within one short wait.
+_HINT_WAIT_SECONDS = 0.2
+_HINT_WAIT_ROUNDS = 5
+
+
 async def _next_run_ids(limit: int, *, registration_id: str, hint_keys: Sequence[str]) -> list[str]:
-    """Class/pool Redis hints first, then the authoritative filtered DB poll every time."""
+    """The authoritative filtered DB poll first; class/pool Redis hints only shorten the idle wait.
+
+    A run that is already queued is returned without blocking on Redis. Otherwise each
+    short ``BRPOP`` is followed by the same DB poll, hint first and de-duplicated. A
+    Redis failure ends the pass so the caller's idle sleep, not this loop, paces polling.
+    """
     if limit < 1:
         await asyncio.sleep(0.5)
         return []
-    hinted: list[str] = []
-    if hint_keys:
+    polled = await queued_run_ids(registration_id=registration_id, limit=limit)
+    if polled or not hint_keys:
+        return list(dict.fromkeys(polled))
+    for _ in range(_HINT_WAIT_ROUNDS):
+        hinted: list[str] = []
         try:
             redis = await _get_redis()
-            item = await redis.brpop(list(hint_keys), timeout=1)
+            item = await redis.brpop(list(hint_keys), timeout=_HINT_WAIT_SECONDS)
             if item is not None:
                 _, value = item
                 hinted.append(value.decode("utf-8") if isinstance(value, bytes) else str(value))
         except Exception:
             logger.debug("chat worker Redis wakeup unavailable")
-    polled = await queued_run_ids(registration_id=registration_id, limit=limit)
-    return list(dict.fromkeys([*hinted, *polled]))
+            return []
+        polled = await queued_run_ids(registration_id=registration_id, limit=limit)
+        if hinted or polled:
+            return list(dict.fromkeys([*hinted, *polled]))
+    return []
 
 
 async def _title_processor_loop(processor, *, owner: str, stop: asyncio.Event) -> None:

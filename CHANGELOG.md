@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.53 — 2026-12-20 (release preparation; not deployed)
+
+- **힌트 유실 시 대기열 지연 / Queue delay when a wake hint is lost:** 유휴 워커는 SQL 후보 조회보다 먼저 `BRPOP(timeout=1)`을 실행해, Redis 힌트가 유실되면 이미 queued로 커밋된 런도 최대 약 1초 뒤에야 가져갔다(로컬 실측 커밋→claim 17 ms → 990 ms, 첫 텍스트 294 ms → 1,291 ms). 이제 빈 슬롯이 있으면 SQL 후보를 먼저 조회하고, 후보가 없을 때만 200 ms `BRPOP`을 최대 5번 기다리며 매번 다시 조회한다. 스텁 루프 측정에서 힌트 유실 시 발견 지연은 1,006 ms → 205 ms(유휴 `BRPOP` 시작 시점 커밋), 중앙값 659 ms → 84 ms(임의 시점 커밋)였다. 실제 MariaDB·Redis 측정은 하지 않았다. claim 트랜잭션, lease/fence, 등록·클래스·풀·프로토콜·배치 필터, 힌트 우선 중복 제거는 그대로다. 유휴 워커 한 개의 후보 조회는 초당 약 0.8회에서 5회로 늘고, stale 복구·유지보수·heartbeat 주기는 그대로다. / An idle worker now runs the filtered SQL candidate scan before blocking on Redis and waits in 200 ms `BRPOP` slices with a scan after each, so a queued run whose hint was lost is found in about 200 ms instead of about one second (stubbed-loop measurement; not measured on MariaDB/Redis). Claim transaction, lease/fence, routing filters and de-duplication are unchanged. An idle worker's candidate scan rises from about 0.8 to 5 per second; stale recovery, maintenance and heartbeat cadence do not change.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.49 — 2026-12-19 (release preparation; not deployed)
 
 - **Gemini 카탈로그 / Gemini catalog `2026-12-18.1`:** `gemini-helium`과 Perplexity `google/gemini-helium`을 추가했다. `gemini-live-1`은 기존 Bidi 오디오 경로, `gemini-decision-2`는 Decisions 경로에서 사용한다. Decision 2의 `noul`은 0과 1도 허용하며 Decision 1의 범위는 유지한다. `gemini-transcribe-live-1`은 스트리밍 전사 정보만 등록한다. / Adds Helium, Live 1, Decision 2 and catalog-only live transcription; existing model selections do not change.
