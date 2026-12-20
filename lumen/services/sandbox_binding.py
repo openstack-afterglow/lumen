@@ -17,6 +17,7 @@ import json
 import logging
 import math
 import mimetypes
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -45,6 +46,7 @@ RUN_CODE_TOOL_NAME = "run_code"
 _MAX_SOURCE_BYTES = 64 * 1024
 _MAX_TIMEOUT_SECONDS = 300
 _POLL_INTERVAL_SECONDS = 0.5
+_POLL_RAMP_SECONDS = (0.05, 0.15, 0.3)  # waits before the first status polls; they add up to one interval
 _MAX_ARTIFACTS = 20
 _MAX_ARTIFACT_BYTES = 5 * 1024 * 1024
 _MCP_MODEL_PREVIEW_BYTES = 8 * 1024
@@ -175,6 +177,20 @@ async def _authorized_request(
 
 def _wire_call_id(call_id: str) -> str:
     return call_id if len(call_id) <= 128 else "sandbox-" + hashlib.sha256(call_id.encode()).hexdigest()
+
+
+def _status_poll_delays() -> Iterator[float]:
+    """Yield the waits before successive status polls: quick first checks, then the steady interval.
+
+    A reserved execution often finishes within tens of milliseconds, so the first check must not
+    wait a whole interval. The ramp adds up to one interval, so the later polls keep the cadence a
+    fixed interval had: a long execution costs two more polls and is seen later only by their round
+    trips. The ramp only spaces the polls; each one is still authorized on its own.
+    """
+    for delay in _POLL_RAMP_SECONDS:
+        yield min(delay, _POLL_INTERVAL_SECONDS)
+    while True:
+        yield _POLL_INTERVAL_SECONDS
 
 
 async def _workspace_revision(
@@ -457,8 +473,9 @@ async def execute_mcp_in_sandbox(
         eid = str(accepted["id"])
         status = accepted
         poll_deadline = deadline + timedelta(seconds=10)
+        poll_delays = _status_poll_delays()
         while str(status.get("state")) not in {"succeeded", "failed", "cancelled", "timeout", "oom", "indeterminate"}:
-            await asyncio.sleep(_POLL_INTERVAL_SECONDS)
+            await asyncio.sleep(next(poll_delays))
             status = json.loads(
                 await _authorized_request(
                     transport,
