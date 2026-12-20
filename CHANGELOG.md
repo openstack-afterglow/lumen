@@ -8,6 +8,11 @@
 - **순서·보안 / Order and security:** 목록 정렬에 `id` 내림차순 tie-break를 더해 같은 초에 갱신된 대화가 page 경계에서 빠지거나 겹치지 않는다(offset 호출 포함). Cursor는 HMAC으로 서명되고 호출자의 user·project·domain에 묶이며, cursor가 있어도 SQL은 같은 owner/scope filter를 다시 적용한다. 잘못되었거나 다른 범위의 cursor는 422 `invalid_conversation_list_cursor`, `cursor`와 0이 아닌 `offset` 동시 사용은 422 `cursor_and_offset_are_mutually_exclusive`다. / Ties break on `id`; cursors are signed, scope-bound and never replace the SQL authorization filters.
 - **DB 영향 / Database impact:** 없음 / None. 기존 index `(user_id, updated_at)`·`(domain_id, user_id, updated_at)`를 그대로 쓴다.
 
+## 0.6.50 — 2026-12-20 (release preparation; not deployed)
+
+- **빠른 sandbox MCP 도구의 0.5초 대기 제거 / No fixed 500 ms wait for fast sandbox MCP tools:** Kubernetes sandbox의 MCP 실행은 제출 응답이 `reserved`이면 첫 상태 확인 전에 항상 0.5초를 기다려, 바로 끝나는 도구도 약 0.5초가 더 걸렸다. 이제 0.05초, 0.15초, 0.3초 뒤에 차례로 확인하고 그다음부터 기존 0.5초 주기를 쓴다(`lumen/services/sandbox_binding.py`의 `_status_poll_delays`). 세 대기의 합이 0.5초여서 이후 확인 간격은 이전과 같고, 0.2초보다 오래 걸리는 실행은 상태 확인이 2회 늘어난다(그 2회의 왕복 시간만큼만 확인이 늦어질 수 있다). 확인마다 받는 capability·mTLS 검증, 제출 1회, 기한·취소·`indeterminate` 처리는 바뀌지 않았다. `run_code` 경로는 그대로다. / A `reserved` MCP execution is now checked after 0.05 s, 0.15 s and 0.3 s, then every 0.5 s as before; executions longer than 0.2 s cost two more status polls. Per-poll authorization, the single submit and deadline handling are unchanged.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.49 — 2026-12-19 (release preparation; not deployed)
 
 - **Gemini 카탈로그 / Gemini catalog `2026-12-18.1`:** `gemini-helium`과 Perplexity `google/gemini-helium`을 추가했다. `gemini-live-1`은 기존 Bidi 오디오 경로, `gemini-decision-2`는 Decisions 경로에서 사용한다. Decision 2의 `noul`은 0과 1도 허용하며 Decision 1의 범위는 유지한다. `gemini-transcribe-live-1`은 스트리밍 전사 정보만 등록한다. / Adds Helium, Live 1, Decision 2 and catalog-only live transcription; existing model selections do not change.

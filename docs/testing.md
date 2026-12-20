@@ -14,6 +14,7 @@
 | 10.11.20 (20,480) | 9.1 ms, 4,450 rows | 10.0 ms, 4,450 rows | 1.9 ms, 53 rows | 12.7 ms → 5.0 ms |
 
 - First page SQL kept its plan and rows read with the tie-break: 1.7 ms → 1.9 ms with 50 rows on 11.8.10, and 2.7 ms → 2.9 ms with 679 rows on 10.11.20. The route function includes title decryption and response validation; its first page took 4.4 ms and 6.1 ms.
+- Re-run after merging `origin/dev` `e8ce342` (0.6.50) into the branch, MariaDB 11.8.10 stack only, same script and parameters, table at 21,440 rows: list SQL previous offset 10.7 ms / 4,450 rows, offset with tie-break 12.0 ms / 4,450 rows, keyset 1.8 ms / 53 rows, the three returning the same 50 rows; route function 15.3 ms → 4.5 ms (first page 4.6 ms). `test-passed`: the four unit files above plus `tests/test_chat_sandbox_binding.py` 163 passed, and the two integration files 5 passed. The 10.11 stack was not re-run after the merge.
 - Not verified: production data shape and scale, a live deployment, and whether the Afterglow BFF forwards `X-Next-Cursor`. No client uses the cursor yet.
 
 ## 0.6.21 domain-scope integration (`chore/ds-final-integration`)
