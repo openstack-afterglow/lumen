@@ -17,6 +17,7 @@ from lumen_plugin_api.contracts import Namespace, PluginError
 from lumen_plugin_api.memory import MemoryMutation
 from pydantic import BaseModel, Field
 
+from lumen.api.public_errors import storage_unavailable_detail
 from lumen.api.vault import dashboard_principal
 from lumen.auth import ensure_scopes
 from lumen.config import get_settings
@@ -77,7 +78,7 @@ def _map_error(exc: Exception) -> HTTPException:
         if str(exc) == "secret_detected":
             return HTTPException(status_code=422, detail="secret_detected")
         return HTTPException(status_code=400, detail=str(exc))
-    return HTTPException(status_code=503, detail=str(exc))
+    return HTTPException(status_code=503, detail=storage_unavailable_detail(exc, surface="memories"))
 
 
 def _plugin_http(exc: PluginError) -> HTTPException:

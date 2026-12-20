@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 0.6.50 — 2026-12-21 (release preparation; not deployed)
+
+- **저장소 503 본문 / Storage 503 bodies:** 관리자 provider·model API와 메모리 API가 저장소 예외의 `str(exc)`를 503 `detail`로 그대로 내보내던 경로를 `lumen/api/public_errors.py`의 고정 문구 허용 목록으로 바꿨다. 지금까지 쓰던 고정 문구(`chat DB 오류` 등)와 상태 코드는 그대로이고, 목록에 없는 문구는 `chat DB 를 사용할 수 없습니다`로 바뀐다. 현재 코드의 생성 지점은 모두 고정 문구여서 실제 유출은 확인되지 않았다. 로그에는 메시지 없이 예외 클래스와 코드 위치만 남긴다. / Storage 503 details come from a fixed allowlist instead of arbitrary exception text; existing messages and status codes are unchanged.
+- **OpenAPI:** `POST /v1/admin/providers`에 400·503, `GET /v1/runs/{run_id}/children`에 404·503을 `ErrorDetailResponse`(`{"detail": string}`)로 문서화했다. 런타임 동작은 바뀌지 않는다. / Documents statuses these two routes already returned; no runtime change.
+- **DB 영향 / Database impact:** 없음 / None.
+
 ## 0.6.49 — 2026-12-19 (release preparation; not deployed)
 
 - **Gemini 카탈로그 / Gemini catalog `2026-12-18.1`:** `gemini-helium`과 Perplexity `google/gemini-helium`을 추가했다. `gemini-live-1`은 기존 Bidi 오디오 경로, `gemini-decision-2`는 Decisions 경로에서 사용한다. Decision 2의 `noul`은 0과 1도 허용하며 Decision 1의 범위는 유지한다. `gemini-transcribe-live-1`은 스트리밍 전사 정보만 등록한다. / Adds Helium, Live 1, Decision 2 and catalog-only live transcription; existing model selections do not change.
