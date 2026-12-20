@@ -642,8 +642,10 @@ class _Discovery:
         return None
 
 
-async def _discover(limit: int = 4) -> list[str]:
-    return await chat_worker._next_run_ids(limit, registration_id="registration-1", hint_keys=_HINT_KEYS)
+async def _discover(limit: int = 4, *, offered=()) -> list[str]:
+    return await chat_worker._next_run_ids(
+        limit, registration_id="registration-1", hint_keys=_HINT_KEYS, offered=offered
+    )
 
 
 @pytest.mark.parametrize("redis_error", [None, "connect"])
@@ -808,3 +810,86 @@ async def test_idle_worker_loop_never_polls_twice_without_a_bounded_wait(monkeyp
     gaps = [later - earlier for earlier, later in zip(discovery.poll_times, discovery.poll_times[1:], strict=False)]
     assert gaps and max(gaps) <= 0.2 + 1e-9
     assert discovery.brpop_calls == [(["afterglow:chat:runs:online_media:fixed"], 0.2)] * 15
+
+
+async def test_run_still_queued_after_it_was_offered_is_offered_again_only_when_the_pass_ends(monkeypatch):
+    """A refused or in-flight claim leaves the row queued: wait out the pass, as the one-second BRPOP did."""
+    discovery = _Discovery(monkeypatch, rows=[(0.0, "run-1")])
+
+    assert await _discover(offered={"run-1"}) == ["run-1"]
+
+    assert discovery.now == pytest.approx(1.0)
+    assert [kind for kind, _at in discovery.events] == ["poll", *["wait", "poll"] * 5]
+    assert discovery.brpop_calls == [(_HINT_KEYS, 0.2)] * 5
+
+
+@pytest.mark.parametrize(("committed_at", "found_at"), [(0.0, 0.0), (0.3, 0.4)])
+async def test_new_run_beside_an_already_offered_one_is_not_delayed(monkeypatch, committed_at, found_at):
+    """Only a row the previous pass already handed out waits; a new one is returned with it at once."""
+    discovery = _Discovery(monkeypatch, rows=[(0.0, "run-1"), (committed_at, "run-2")])
+
+    assert await _discover(offered={"run-1"}) == ["run-1", "run-2"]
+
+    assert discovery.now == pytest.approx(found_at)
+
+
+async def test_hint_for_an_already_offered_run_still_returns_at_once(monkeypatch):
+    """A hint is consumed and handed to the claim exactly as before, whatever was offered."""
+    discovery = _Discovery(monkeypatch, rows=[(0.0, "run-1")], hints=[(0.05, b"run-1")])
+
+    assert await _discover(offered={"run-1"}) == ["run-1"]
+
+    assert discovery.now == 0.05
+    assert discovery.brpop_calls == [(_HINT_KEYS, 0.2)]
+
+
+@pytest.mark.parametrize("redis_error", ["connect", "command"])
+async def test_already_offered_run_is_left_to_the_idle_sleep_when_redis_fails(monkeypatch, redis_error):
+    """No Redis wait is possible, so the row is not handed out again before the caller has slept."""
+    discovery = _Discovery(monkeypatch, rows=[(0.0, "run-1")], redis_error=redis_error)
+
+    assert await _discover(offered={"run-1"}) == []
+
+    assert discovery.poll_times == [0.0]
+
+
+async def test_already_offered_run_without_hint_keys_is_left_to_the_idle_sleep(monkeypatch):
+    discovery = _Discovery(monkeypatch, rows=[(0.0, "run-1")])
+
+    offered = {"run-1"}
+    assert await chat_worker._next_run_ids(4, registration_id="registration-1", hint_keys=[], offered=offered) == []
+    assert discovery.poll_times == [0.0] and discovery.brpop_calls == []
+
+
+@pytest.mark.parametrize("capacity", [1, 4])
+async def test_worker_retries_a_refused_claim_once_per_pass_not_back_to_back(monkeypatch, capacity):
+    """Claim loop: a row that stays queued because its claim is refused must not become a SQL spin."""
+    _patch_serve_dependencies(
+        monkeypatch, _FakeCheckpointer(), worker_workload_classes=["online_media"], worker_concurrency=capacity
+    )
+    discovery = _Discovery(monkeypatch, rows=[(0.0, "run-1")])
+    poll_rows = discovery.queued_run_ids
+    refused_at: list[float] = []
+
+    async def poll(*, registration_id: str, limit: int = 4) -> list[str]:
+        await asyncio.sleep(0)  # a real DB round trip lets the dispatched claim run
+        if len(refused_at) == 3:
+            raise asyncio.CancelledError
+        return await poll_rows(registration_id=registration_id, limit=limit)
+
+    async def refuse_claim(run_id: str, *, owner: str, registration_id: str | None = None) -> bool:
+        refused_at.append(discovery.now)
+        return False
+
+    async def close_db():
+        return None
+
+    monkeypatch.setattr(chat_worker, "queued_run_ids", poll)
+    monkeypatch.setattr(chat_worker, "execute_queued_run", refuse_claim)
+    monkeypatch.setattr("lumen.db.close_db", close_db)
+
+    with pytest.raises(asyncio.CancelledError):
+        await chat_worker.serve()
+
+    assert refused_at == pytest.approx([0.0, 1.0, 2.0])
+    assert discovery.brpop_calls == [(["afterglow:chat:runs:online_media:fixed"], 0.2)] * 10

@@ -20,7 +20,7 @@ import os
 import signal
 import socket
 import uuid
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Collection, Sequence
 
 from lumen.cache import _get_redis, close_cache
 from lumen.config import get_settings
@@ -55,19 +55,31 @@ _HINT_WAIT_SECONDS = 0.2
 _HINT_WAIT_ROUNDS = 5
 
 
-async def _next_run_ids(limit: int, *, registration_id: str, hint_keys: Sequence[str]) -> list[str]:
+async def _next_run_ids(
+    limit: int, *, registration_id: str, hint_keys: Sequence[str], offered: Collection[str] = ()
+) -> list[str]:
     """The authoritative filtered DB poll first; class/pool Redis hints only shorten the idle wait.
 
-    A run that is already queued is returned without blocking on Redis. Otherwise each
-    short ``BRPOP`` is followed by the same DB poll, hint first and de-duplicated. A
-    Redis failure ends the pass so the caller's idle sleep, not this loop, paces polling.
+    ``offered`` is what the previous pass handed to the claim. A queued run that is not
+    in it is returned without blocking on Redis. Otherwise each short ``BRPOP`` is
+    followed by the same DB poll, hint first and de-duplicated, until a hint or such a
+    run arrives. A run that is still queued after it was offered (its claim is in flight
+    or was refused) is offered again only when the pass ends, about once a second as
+    before, so a refused claim is never retried back to back. A Redis failure ends the
+    pass so the caller's idle sleep, not this loop, paces polling.
     """
     if limit < 1:
         await asyncio.sleep(0.5)
         return []
+
+    def has_new(run_ids: Sequence[str]) -> bool:
+        return any(run_id not in offered for run_id in run_ids)
+
     polled = await queued_run_ids(registration_id=registration_id, limit=limit)
-    if polled or not hint_keys:
+    if has_new(polled):
         return list(dict.fromkeys(polled))
+    if not hint_keys:
+        return []
     for _ in range(_HINT_WAIT_ROUNDS):
         hinted: list[str] = []
         try:
@@ -80,9 +92,9 @@ async def _next_run_ids(limit: int, *, registration_id: str, hint_keys: Sequence
             logger.debug("chat worker Redis wakeup unavailable")
             return []
         polled = await queued_run_ids(registration_id=registration_id, limit=limit)
-        if hinted or polled:
+        if hinted or has_new(polled):
             return list(dict.fromkeys([*hinted, *polled]))
-    return []
+    return list(dict.fromkeys(polled))
 
 
 async def _title_processor_loop(processor, *, owner: str, stop: asyncio.Event) -> None:
@@ -454,6 +466,7 @@ async def _serve() -> None:
     registration_missing = False
     drain_overdue_logged = False
     ack_pending_logged = False
+    offered: frozenset[str] = frozenset()  # candidates of the previous discovery pass
     try:
         while True:
             now = running_loop.time()
@@ -500,9 +513,11 @@ async def _serve() -> None:
             except Exception:
                 logger.warning("stale durable chat run recovery failed")
                 recovered_run_ids = []
-            candidates = await _next_run_ids(loop.free_slots, registration_id=registration_id,
-                                             hint_keys=loop.hint_keys)
+            candidates = await _next_run_ids(
+                loop.free_slots, registration_id=registration_id, hint_keys=loop.hint_keys, offered=offered
+            )
             run_ids = list(dict.fromkeys([*recovered_run_ids, *candidates]))
+            offered = frozenset(run_ids)
             if run_ids:
                 logger.info("worker run candidates discovered count=%d", len(run_ids))
             if not run_ids:
