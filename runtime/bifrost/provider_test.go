@@ -142,3 +142,29 @@ func TestNativeResponsesEventsRetainReasoningAndToolPayload(t *testing.T) {
 		t.Fatalf("native events lost %d %s", status, result)
 	}
 }
+
+func TestClaude56NeutralChatWire(t *testing.T) {
+	for _, model := range []string{"claude-opus-5-6", "claude-sonnet-5-6"} {
+		t.Run(model, func(t *testing.T) {
+			body := json.RawMessage(`{"model":"` + model + `","messages":[{"role":"user","content":"hello"}],"max_tokens":1024,"temperature":0.4,"top_p":0.8,"reasoning_effort":"xhigh"}`)
+			plan, err := prepare(context.Background(), Envelope{Provider: "anthropic", Protocol: "chat", Body: body})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer plan.close()
+			var result map[string]json.RawMessage
+			if err := json.Unmarshal(plan.body, &result); err != nil {
+				t.Fatal(err)
+			}
+			for _, key := range []string{"temperature", "top_p", "top_k", "thinking"} {
+				if _, found := result[key]; found {
+					t.Errorf("unexpected converted %s", key)
+				}
+			}
+			var config struct{ Effort string }
+			if err := json.Unmarshal(result["output_config"], &config); err != nil || config.Effort != "xhigh" {
+				t.Fatalf("effort = %q, err = %v", config.Effort, err)
+			}
+		})
+	}
+}

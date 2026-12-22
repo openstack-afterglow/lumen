@@ -87,6 +87,8 @@ Restart fencing always terminates the old process group after bounded grace, inc
 Selected sandboxes have their own `resource.deadline_at`, separate from the run's wall-clock deadline. A budgeted root reserves at most `min(300 s, ceiling/2, pool lifetime, wall time)` so children keep budget. On expiry the controller deletes the Pod with a fenced intent. Only never-started runs (`lease_fence == 0`) fail, and later sandbox calls or new delegations return `sandbox_expired` without reallocation. An already-settled delegation group still replays its joined child results. Code-mode runs with a sandbox-tool selection are refused with 422 `sandbox_code_combination_unsupported` before any hold or provider I/O.
 
 `lumen/services/native_catalog.py` strictly validates the bundled `native_model_catalog.json` for official OpenAI, Anthropic, Gemini and Perplexity routes. Developers update it manually from official pages (procedure in docs). Compatible OpenAI/Anthropic custom endpoints use only administrator model IDs, prices and capability overrides. Stored rates override catalog token and media rates; explicit capability overrides override catalog observations, with conservative defaults otherwise. Admission freezes the effective base, cache and context tiers and the per-model threshold. Legacy `_above_200k` fields remain storage slots, and old snapshots keep their 200000 default. Native discovery annotates authoritative live IDs; subscription modes read the bundled list. Historical models.dev SQL columns stay nullable and are no longer mapped.
+Official Claude Opus 5.6 and Sonnet 5.6 neutral requests omit sampling inputs and preserve explicit supported effort, without inferred legacy thinking. Native Messages keeps its wire payload unchanged.
+
 
 Official OpenAI text sends `service_tier=default` and `store=false` on both native Responses and Bifrost-converted Chat. The converter preserves the response tier and 30m/12h cache-write evidence for Python settlement. Online routes with published bounds reuse `stateless_credit`; the wallet and ledger settle atomically, and incomplete, nonstandard or over-hold results remain unknown. `openai_tool_policy` rejects provider-side references at any input depth and owns the finite Web Search and auto-container fee envelope for GPT-6.2 Sol/Astra. The catalog retains separate advertised context and hard input limits and leaves administrator price precedence intact.
 
@@ -702,9 +704,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "da6ad230aa5b1461b25c9ecc3a896300e55f64240bc54d0ce14316f3896b2176",
-  "reviewed_at": "2026-12-20T21:12:36Z",
-  "summary": "0.6.53: lumen/worker.py _next_run_ids runs the registration-filtered SQL candidate poll before Redis BRPOP, returns at once only for a queued run the previous pass did not hand to the claim (offered), and replaces the single BRPOP(timeout=1) with up to five 200 ms waits, each followed by the same poll (hint first, de-duplicated). A run still queued after it was offered is handed out again only when the pass ends, about once a second as before; a Redis failure ends the pass empty. Claim transaction, lease/fence, routing filters, stale recovery, maintenance cadence, API and SSE unchanged. No schema, migration, dependency or deploy change beyond the version default. origin/dev 0.6.50 (sandbox_binding status poll delays), 0.6.51 (api/public_errors fixed 503 details) and 0.6.52 (conversation list keyset cursor) merged unchanged. Worker discovery text in ARCHITECTURE.md and docs/operations.md updated; tests in tests/test_chat_worker.py."
+  "source_sha256": "d6e9398e53ec78ee8d9118ac295a470ada44f46121f9ef03f8e7b7c07e92ab4a",
+  "reviewed_at": "2026-12-22T00:01:32Z",
+  "summary": "Add official Anthropic Claude Opus and Sonnet 5.6 catalog entries and neutral chat request compatibility; preserve native Messages payloads."
 }
 ```
 <!-- architecture-review:end -->
