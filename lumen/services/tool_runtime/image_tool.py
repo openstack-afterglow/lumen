@@ -14,9 +14,10 @@ from lumen.models.chat_assets import ChatAsset, ChatRunAsset
 from lumen.models.chat_contracts import FilePart, ImagePart
 from lumen.models.chat_runs import ChatRun
 from lumen.services import credit, openai_compat
+from lumen.services.durable_runs import queries
 from lumen.services.durable_runs.common import _factory
-from lumen.services.durable_runs.errors import DurableRunInputError
-from lumen.services.durable_runs.images import admit_image_run
+from lumen.services.durable_runs.errors import DurableRunError, DurableRunInputError
+from lumen.services.durable_runs.images import RESULT_STORAGE_FAILED, STORAGE_UNAVAILABLE, admit_image_run
 from lumen.services.durable_runs.lifecycle import request_cancelled
 from lumen.services.providers import image_transport, routing
 from lumen.services.providers.errors import ProviderValidationError
@@ -24,6 +25,14 @@ from lumen.services.tools import ToolContext
 
 NAME = "generate_image"
 _SCOPES = ("native:images:write", "native:assets:read", "native:tools:execute")
+# Fixed text for the child failures worth telling apart; a child's own message is never forwarded.
+_CHILD_FAILURES = {
+    STORAGE_UNAVAILABLE: ("Image storage is unavailable, so no image was generated. "
+                          "An administrator must restore it. Do not repeat this call."),
+    RESULT_STORAGE_FAILED: ("The image was generated but could not be stored, so it cannot be shown. "
+                            "An administrator must check image storage. Do not repeat this call: "
+                            "it would pay for another image."),
+}
 _DEFINITION = ToolDefinition(
     name=NAME,
     description=("Generate new images when the user asks you to draw, create, or generate an image. "
@@ -156,6 +165,18 @@ async def _outputs(run_id: str, ctx: ToolContext) -> list[ImagePart | FilePart] 
         return output
 
 
+async def _child_failure(run_id: str, ownership: dict[str, str]) -> ImageToolResult:
+    try:
+        run = await queries.owned_run_response(run_id=run_id, **ownership)
+        events, _ = await queries.owned_events(run_id=run_id, after_seq=max(0, run.last_seq - 8), **ownership)
+    except DurableRunError:
+        events = []
+    code = next((event.payload.error_code for event in reversed(events) if event.type == "run.failed"), None)
+    if code in _CHILD_FAILURES:
+        return _failed(code, _CHILD_FAILURES[code])
+    return _failed("image_tool_failed", "Image generation did not complete. Do not repeat this call automatically.")
+
+
 async def _execute(arguments: dict, context: object) -> ImageToolResult:
     if not isinstance(context, ToolContext) or not context.image_tool_enabled or not context.run_id or not context.tool_call_id:
         return _failed("image_tool_unavailable", "Image generation is unavailable in this chat.")
@@ -192,6 +213,6 @@ async def _execute(arguments: dict, context: object) -> ImageToolResult:
             raise
         return _failed("image_tool_timeout", "Image generation did not finish in time. Do not repeat this call.")
     if not parts:
-        return _failed("image_tool_failed", "Image generation did not complete. Do not repeat this call automatically.")
+        return await _child_failure(admitted.run_id, ownership)
     return ImageToolResult(status="completed", model_content=f"Generated {len(parts)} image(s) and displayed them in the conversation.",
                            image_parts=parts)
