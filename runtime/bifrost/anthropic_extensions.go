@@ -76,6 +76,43 @@ func restoreAnthropicExtensions(converted, original []byte) ([]byte, error) {
 	return json.Marshal(out)
 }
 
+// normalizeClaude56 adapts neutral requests only. Native Messages bypasses this conversion.
+func normalizeClaude56(converted []byte, source map[string]json.RawMessage) ([]byte, error) {
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal(converted, &out); err != nil {
+		return nil, err
+	}
+	delete(out, "temperature")
+	delete(out, "top_p")
+	delete(out, "top_k")
+	if _, explicit := source["thinking"]; !explicit {
+		delete(out, "thinking") // These models are already adaptive; do not send inferred legacy thinking.
+	}
+	var effort string
+	if json.Unmarshal(source["reasoning_effort"], &effort) != nil {
+		var reasoning struct{ Effort string }
+		_ = json.Unmarshal(source["reasoning"], &reasoning)
+		effort = reasoning.Effort
+	}
+	switch effort {
+	case "low", "medium", "high", "xhigh", "max":
+		var config map[string]json.RawMessage
+		if raw := out["output_config"]; len(raw) != 0 {
+			if err := json.Unmarshal(raw, &config); err != nil {
+				return nil, err
+			}
+		}
+		if config == nil {
+			config = make(map[string]json.RawMessage)
+		}
+		if _, explicit := source["output_config"]; !explicit || config["effort"] == nil {
+			config["effort"], _ = json.Marshal(effort)
+		}
+		out["output_config"], _ = json.Marshal(config)
+	}
+	return json.Marshal(out)
+}
+
 type anthropicEvidence struct {
 	blocks map[int]map[string]any
 	// Anthropic reports input and cache counters on message_start and output on

@@ -283,6 +283,13 @@ func prepare(parent context.Context, e Envelope) (*executionPlan, error) {
 		if err != nil {
 			return nil, err
 		}
+		if (base == "https://api.anthropic.com" || base == "https://api.anthropic.com/v1") &&
+			(model == "claude-opus-5-6" || model == "claude-sonnet-5-6") {
+			p.body, err = normalizeClaude56(p.body, body)
+			if err != nil {
+				return nil, err
+			}
+		}
 		if applyAnthropicHeaders(ctx, p) != nil {
 			return nil, errUnsupported
 		}

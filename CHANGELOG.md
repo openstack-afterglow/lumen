@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.54 — 2026-12-22
+
+- Anthropic 공식 카탈로그에 Claude Opus 5.6 및 Sonnet 5.6 추가 / Added Claude Opus 5.6 and Sonnet 5.6 to the official Anthropic catalog.
+- DB migration: none.
+
 ## 0.6.53 — 2026-12-21 (release preparation; not deployed)
 
 - **힌트 유실 시 대기열 지연 / Queue delay when a wake hint is lost:** 유휴 워커는 SQL 후보 조회보다 먼저 `BRPOP(timeout=1)`을 실행해, Redis 힌트가 유실되면 이미 queued로 커밋된 런도 최대 약 1초 뒤에야 가져갔다(로컬 실측 커밋→claim 17 ms → 990 ms, 첫 텍스트 294 ms → 1,291 ms). 이제 빈 슬롯이 있으면 SQL 후보를 먼저 조회하고, 새 후보가 없을 때만 200 ms `BRPOP`을 최대 5번 기다리며 매번 다시 조회한다. 스텁 루프 측정에서 힌트 유실 시 발견 지연은 997 ms → 195 ms(유휴 `BRPOP` 시작 직후 커밋), 중앙값 687 ms → 87 ms·p90 1,067 ms → 186 ms(임의 시점 커밋 60회)였다. 실제 MariaDB·Redis 측정은 하지 않았다. claim 트랜잭션, lease/fence, 등록·클래스·풀·프로토콜·배치 필터, 힌트 우선 중복 제거는 그대로다. 직전에 이미 claim에 넘겼는데 아직 queued인 런(claim이 거절된 경우 등)은 이전처럼 약 1초에 한 번만 다시 시도하고 SQL을 연속 실행하지 않는다. 유휴 워커 한 개의 후보 조회는 초당 약 0.85회에서 약 5회로 늘고, stale 복구·유지보수·heartbeat 주기는 그대로다. SQL 조회로 먼저 가져간 런의 힌트는 Redis에 남았다가 나중에 꺼내지며, 그 런이 꺼낸 워커에서 실행 중이면 무시되고 아니면 claim이 한 번 거절된다. / An idle worker now runs the filtered SQL candidate scan before blocking on Redis and waits in 200 ms `BRPOP` slices with a scan after each, so a queued run whose hint was lost is found in about 200 ms instead of about one second (stubbed-loop measurement; not measured on MariaDB/Redis). Claim transaction, lease/fence, routing filters and de-duplication are unchanged. A run that is still queued after it was handed to the claim is retried about once a second as before, never back to back. An idle worker's candidate scan rises from about 0.85 to about 5 per second; stale recovery, maintenance and heartbeat cadence do not change. The hint of a run found by the scan stays in Redis until it is popped later: it is ignored while that run is active on the popping worker and otherwise costs one refused claim.

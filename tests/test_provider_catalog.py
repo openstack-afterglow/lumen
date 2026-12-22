@@ -67,6 +67,21 @@ def test_helium_catalog_keeps_native_controls_separate_from_perplexity():
         assert entry["cache_read_input_token_cost"] == Decimal("0.075") / 1000000
 
 
+@pytest.mark.parametrize(("model_id", "rates"), [
+    ("claude-opus-5-6", ("4", "20", "0.20", "5", "8")),
+    ("claude-sonnet-5-6", ("2", "10", "0.10", "2.50", "4")),
+])
+def test_claude_56_official_catalog(model_id, rates):
+    entry = next(row for row in native_catalog()["providers"]["anthropic"]["models"] if row["id"] == model_id)
+    assert entry["status"] == "active"
+    assert (entry["context_window"], entry["max_output_tokens"]) == (1_000_000, 128_000)
+    assert entry["reasoning_options"] == [{"type": "effort", "values": ["low", "medium", "high", "xhigh", "max"]}]
+    assert set(entry["input_modalities"]) == {"text", "image", "pdf"}
+    pricing = entry["token_pricing"]
+    assert tuple(pricing[key] for key in ("input", "output", "cache_read", "cache_write", "cache_write_long")) == rates
+    assert provider_capabilities(model_id, "anthropic")["feature_gates"]["document_input"]["available"] is True
+
+
 def test_bundled_catalog_is_valid_and_packaged():
     assert files("lumen").joinpath("data/native_model_catalog.json").is_file()
     catalog = native_catalog()

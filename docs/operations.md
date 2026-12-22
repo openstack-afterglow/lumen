@@ -785,6 +785,8 @@ OpenAI/Anthropic subscription authentication retains its separate transport limi
 Third-party compatible endpoints receive no bundled models, prices or capabilities;
 administrators register their IDs and required rates explicitly.
 
+Claude Opus 5.6 and Sonnet 5.6 use always-on adaptive thinking (default effort: medium). For native Messages requests, omit sampling parameters and use adaptive thinking or omit the thinking field; do not force tool selection. Lumen removes unsupported sampling options for converted chat requests to the official Anthropic endpoint; native Messages requests remain unchanged. Check your Anthropic organization’s data retention eligibility before enabling Opus 5.6.
+
 1. Re-read each affected provider's official pricing, model specification and lifecycle pages.
    Record the exact official HTTPS URLs in `source_urls` and the provider's
    `pricing_sources`. Never use aggregator estimates or infer a newer model's rates
