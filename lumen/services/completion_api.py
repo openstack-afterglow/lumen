@@ -36,6 +36,7 @@ from lumen.services import (
     openai_tool_policy,
     provider_client,
     provider_metadata,
+    request_bounds,
     stateless_credit,
 )
 from lumen.services.api_key_store import ApiKeyAuthorityUnavailable, ApiKeyForbidden
@@ -248,45 +249,6 @@ def _openai_image_bound(model: str, detail: object) -> int | None:
     return None
 
 
-# Content blocks whose size is fully visible in the request JSON. Anything else (images, files, audio, hosted tools,
-# unknown block types) is provider-measured, so the funding envelope stays the whole configured context.
-_TEXT_ONLY_BLOCK_TYPES = frozenset({
-    "text", "input_text", "output_text", "tool_use", "tool_result", "tool_call", "function", "function_call",
-    "function_call_output", "custom", "custom_tool_call", "custom_tool_call_output", "thinking", "redacted_thinking",
-    "reasoning", "summary_text", "reasoning_text", "refusal", "json_schema", "json_object", "auto", "any", "none",
-    "required", "tool", "ephemeral", "enabled", "disabled", "adaptive",
-})
-_SCHEMA_KEYS = frozenset({"input_schema", "parameters", "schema"})
-
-
-def _text_request_input_bound(
-    messages: list[dict], tools: list[dict] | None, prompt_options: dict | None,
-) -> int | None:
-    """Upper bound of input tokens for a request made only of text-like content, else None.
-
-    A token is never shorter than one UTF-8 byte, so the serialized request size bounds its token count; the
-    same framing allowance as the bounded OpenAI path covers per-message and per-tool wrapping the provider adds.
-    Usage above the bound cannot settle, so every content block that is not plainly text keeps the full context.
-    """
-    prompt = {"messages": messages, "tools": tools or [], "options": prompt_options or {}}
-    pending: list[Any] = [prompt]
-    while pending:
-        item = pending.pop()
-        if isinstance(item, list):
-            pending.extend(item)
-        elif isinstance(item, dict):
-            kind = item.get("type")
-            if isinstance(kind, str) and kind not in _TEXT_ONLY_BLOCK_TYPES:
-                return None
-            pending.extend(value for key, value in item.items() if key not in _SCHEMA_KEYS)
-    try:
-        size = len(json.dumps(prompt, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode(
-            "utf-8", errors="surrogatepass"))
-    except (TypeError, ValueError):
-        return None
-    return size + 4_096 + 16 * (len(messages) + len(tools or ()))
-
-
 def _request_input_bound(
     route: dict, model: dict, *, messages: list[dict], tools: list[dict] | None, max_output: int,
     prompt_options: dict, content_growth: bool,
@@ -381,6 +343,7 @@ async def _reserve_online(
     prompt_options: dict | None = None,
 ) -> _OnlineReservation | None:
     model = _bounded_openai_model(route)
+    default_ttl_only = False
     if model:
         input_bound, may_write_long = _request_input_bound(
             route, model, messages=messages, tools=tools, max_output=max_output,
@@ -397,12 +360,17 @@ async def _reserve_online(
         max_allowed_output = capabilities.get("max_output_tokens")
         if type(max_allowed_output) is int and max_output > max_allowed_output:
             raise CompletionError(422, "Output token budget exceeds the model limit.", code="max_output_tokens_exceeded")
-        may_write_long = True
         # Holding a whole 1M-token context for every call starves every other payer on the pool, so size the hold
         # from the request itself whenever that is provably an upper bound.
-        text_bound = _text_request_input_bound(messages, tools, prompt_options)
-        if text_bound is not None:
-            input_bound = min(input_bound, text_bound)
+        proven = request_bounds.input_token_bound(
+            messages, tools, prompt_options,
+            provider_type=route.get("provider_type"), model_name=route["model_name"],
+        )
+        if proven is not None:
+            input_bound = min(input_bound, proven)
+        # Claude writes the dearer 1-hour cache only where a breakpoint asks for it.
+        default_ttl_only = (route.get("provider_type") == "anthropic"
+                            and not request_bounds.asks_one_hour_cache(messages, tools, prompt_options))
     elif tool_bound_usd:
         raise CompletionError(422, "Hosted tool pricing requires a bounded model.", code="pricing_unavailable")
     else:
@@ -412,7 +380,7 @@ async def _reserve_online(
         raise CompletionError(422, "Model pricing unavailable.", code="pricing_unavailable")
     if input_bound <= pricing["long_context_threshold_tokens"]:
         pricing = {key: value for key, value in pricing.items() if not key.endswith("_above_200k")}
-    if model and (model.get("token_pricing") or {}).get("cache_write_long_ttl") == "12h" and not may_write_long:
+    if default_ttl_only or model and (model.get("token_pricing") or {}).get("cache_write_long_ttl") == "12h" and not may_write_long:
         pricing.pop("cache_write_1h_price_per_token", None)
         pricing.pop("cache_write_1h_price_per_token_above_200k", None)
     conversion = Decimal(str(get_settings().chat_credit_per_usd))
@@ -1646,8 +1614,10 @@ async def complete_gemini(
     # tools still require their own scope even when no tool declarations are sent.
     await _authorize_completion(user_id, project_id, api_key_id, {}, resolved)
     hold = await _reserve_online(
-        resolved, messages=messages, tools=None, max_output=max_tokens, user_id=user_id,
+        resolved, messages=payload["contents"], tools=payload.get("tools"), max_output=max_tokens, user_id=user_id,
         project_id=project_id, api_key_id=api_key_id, payer=payer,
+        # The native payload is what the provider counts; the translated messages drop thoughts and tools.
+        prompt_options={key: value for key, value in payload.items() if key not in ("contents", "tools")},
     )
     try:
         if hold is not None:
