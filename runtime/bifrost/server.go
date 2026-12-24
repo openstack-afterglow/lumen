@@ -122,7 +122,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	// Deliberately call RoundTrip, not Client.Do: redirects cannot change target or auth.
 	resp, err := s.client.Transport.RoundTrip(req)
-	// Private authenticated receipt: never forward upstream headers or URL credentials/query.
+	// Private authenticated receipt: never forward raw upstream headers or URL credentials/query.
 	w.Header().Set("X-Lumen-Upstream-Endpoint", req.URL.Scheme+"://"+req.URL.Host+req.URL.EscapedPath())
 	if err != nil {
 		if r.Context().Err() != nil {
@@ -138,6 +138,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	w.Header().Set("X-Lumen-Upstream-Status", fmt.Sprint(resp.StatusCode))
+	setRateLimitHeaders(w.Header(), resp.Header, time.Now())
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		status := resp.StatusCode
 		if status < 400 || status > 599 {
