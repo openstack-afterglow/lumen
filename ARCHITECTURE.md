@@ -704,9 +704,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "d6e9398e53ec78ee8d9118ac295a470ada44f46121f9ef03f8e7b7c07e92ab4a",
-  "reviewed_at": "2026-12-22T00:01:32Z",
-  "summary": "Add official Anthropic Claude Opus and Sonnet 5.6 catalog entries and neutral chat request compatibility; preserve native Messages payloads."
+  "source_sha256": "a6b105f09bdb698e8201f503208417f4b2d94f0951f66f42ebbc906dc1855886",
+  "reviewed_at": "2026-12-24T20:45:59Z",
+  "summary": "Credit holds for Claude and Gemini are sized from the request; release 0.6.55"
 }
 ```
 <!-- architecture-review:end -->
