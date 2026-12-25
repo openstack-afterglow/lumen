@@ -15,6 +15,7 @@ from lumen.auth import ensure_scopes, require_api_key_scopes
 from lumen.services import completion_api as core
 from lumen.services.inference_authority import HOSTED_TOOL_CODE, completion_scopes, hosted_tool_message, hosted_tools
 from lumen.services.infrastructure.api_load import admit_sse, register_sse_resource
+from lumen.services.limits import refusal_headers
 
 from .streaming import events_with_ping
 
@@ -85,7 +86,7 @@ class AnthropicCountTokensResponse(BaseModel):
     model_config = {"extra": "allow"}
 
 
-def anthropic_error(status_code: int, message: str) -> dict:
+def anthropic_error(status_code: int, message: str, *, code: str | None = None) -> dict:
     if status_code == 401:
         kind = "authentication_error"
     elif status_code == 403:
@@ -98,14 +99,18 @@ def anthropic_error(status_code: int, message: str) -> dict:
         kind = "invalid_request_error"
     else:
         kind = "api_error"
-    return {"type": "error", "error": {"type": kind, "message": message}}
+    # ``code`` is Lumen's addition to the Anthropic shape and appears on limit refusals only.
+    return {"type": "error", "error": {"type": kind, "message": message, **({"code": code} if code else {})}}
 
 
-def anthropic_error_response(status_code: int, message: str) -> JSONResponse:
+def anthropic_error_response(
+    status_code: int, message: str, *, code: str | None = None, retry_after: int | None = None,
+) -> JSONResponse:
+    headers = refusal_headers(code, retry_after)
     return JSONResponse(
         status_code=status_code,
-        content=anthropic_error(status_code, message),
-        headers={"Cache-Control": "no-store"},
+        content=anthropic_error(status_code, message, code=code if headers else None),
+        headers={"Cache-Control": "no-store", **headers},
     )
 
 
@@ -169,7 +174,7 @@ async def messages(
         provider = core.select_api_provider(body.provider, x_lumen_provider)
         resolved = await core.resolve_api(body.model, provider=provider, operation="messages")
         await core.precheck(token_info["user_id"], token_info["project_id"], api_key_id=token_info.get("api_key_id"),
-                            payer=token_info.get("payer"))
+                            payer=token_info.get("payer"), model=resolved["model_name"])
         options = body.model_dump(
             exclude={"model", "provider", "messages", "max_tokens", "stream"},
             exclude_none=True,
@@ -189,7 +194,7 @@ async def messages(
             options=options,
         )
     except core.CompletionError as exc:
-        return anthropic_error_response(exc.status_code, exc.message)
+        return anthropic_error_response(exc.status_code, exc.message, code=exc.code, retry_after=exc.retry_after)
 
     if not body.stream:
         return JSONResponse(content=result)
@@ -236,4 +241,4 @@ async def count_tokens(
             anthropic_headers=anthropic_protocol_headers(request),
         )
     except core.CompletionError as exc:
-        return anthropic_error_response(exc.status_code, exc.message)
+        return anthropic_error_response(exc.status_code, exc.message, code=exc.code, retry_after=exc.retry_after)

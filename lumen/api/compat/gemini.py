@@ -404,7 +404,7 @@ async def _prepare(model: str, body: GeminiGenerateRequest, provider: str | None
             _validate_native_parts(content.get("parts"), str(content.get("role", "user")))
         _tool_choice(body.toolConfig)
     await core.precheck(token_info["user_id"], token_info["project_id"], api_key_id=token_info.get("api_key_id"),
-                        payer=token_info.get("payer"))
+                        payer=token_info.get("payer"), model=resolved["model_name"])
     messages = _chat_messages(body, images=_NATIVE_IMAGES if native else _TRANSLATED_IMAGES, drop_thoughts=True)
     return {"resolved": resolved, "native": native, "config": config, "tools": tools, "messages": messages}
 

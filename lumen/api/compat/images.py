@@ -29,6 +29,7 @@ from lumen.services.durable_runs import queries
 from lumen.services.durable_runs.common import _payload
 from lumen.services.durable_runs.images import image_result
 from lumen.services.durable_runs.media import image_input_ids, rejection_http_response
+from lumen.services.limits import PROVIDER_RATE_LIMITED, REFUSAL_CODES, refusal_message
 from lumen.services.providers.errors import ProviderValidationError
 from lumen.services.providers.image_transport import (
     _MAX_SOURCE_BYTES,
@@ -48,8 +49,8 @@ _EDIT_FIELDS = frozenset({
 
 def _compat_error(exc: HTTPException) -> JSONResponse:
     code = {402: 429, 422: 400}.get(exc.status_code, exc.status_code)
-    return openai_error_response(code, str(exc.detail),
-                                 code="domain_credit_insufficient" if exc.detail == "domain_credit_insufficient" else None)
+    return openai_error_response(code, getattr(exc, "message", None) or str(exc.detail),
+                                 code=getattr(exc, "code", None), retry_after=getattr(exc, "retry_after", None))
 
 
 def _failure(exc: Exception) -> JSONResponse:
@@ -121,9 +122,11 @@ async def _completed_image(run_id: str, *, principal: Principal, request: Reques
                 if terminal is not None and getattr(terminal.payload, "error_code", None) == "provider_rejected":
                     # The hold was released at zero: the refusal is reported with the upstream status class.
                     status, error_type, refusal = rejection_http_response(terminal.payload.safe_message)
-                    return openai_error_response(status, refusal, type_=error_type)
-                if terminal is not None and getattr(terminal.payload, "error_code", None) == "domain_credit_insufficient":
-                    return openai_error_response(429, "domain_credit_insufficient", code="domain_credit_insufficient")
+                    return openai_error_response(status, refusal, type_=error_type,
+                                                 code=PROVIDER_RATE_LIMITED if status == 429 else None)
+                if terminal is not None and getattr(terminal.payload, "error_code", None) in REFUSAL_CODES:
+                    code = terminal.payload.error_code
+                    return openai_error_response(429, refusal_message(code, None) or terminal.payload.safe_message or code, code=code)
                 message = terminal.payload.safe_message if terminal is not None else "Image generation failed"
                 return openai_error_response(500, message or "Image generation failed", type_="api_error")
         except (durable_errors.DurableRunError, assets.AssetError, assets.AssetUnavailable, ChatStorageUnavailable) as exc:

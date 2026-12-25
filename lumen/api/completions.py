@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, s
 from fastapi.responses import StreamingResponse
 from sqlalchemy import select
 
+from lumen.api.refusals import count_refusal, credit_refused, native_model_name
 from lumen.auth import Principal, credential_authority_snapshot, ensure_scopes, get_principal, require_scopes
 from lumen.config import get_settings
 from lumen.models.chat_contracts import (
@@ -181,7 +182,8 @@ async def create_completion(
     try:
         await credit.precheck(user_id, project_id, api_key_id=token_info["api_key_id"], payer=token_info.get("payer"))
     except credit.QuotaExceeded as exc:
-        raise HTTPException(status_code=402, detail=str(exc)) from exc
+        count_refusal(token_info, await native_model_name(payload.model_id, payload.model_row_id))
+        raise credit_refused(exc) from exc
     except credit.ChatStorageUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     execution_protocol_version = _admission_execution_protocol_version()
@@ -349,7 +351,8 @@ async def regenerate_message(
     try:
         await credit.precheck(user_id, project_id, api_key_id=token_info["api_key_id"], payer=token_info.get("payer"))
     except credit.QuotaExceeded as exc:
-        raise HTTPException(status_code=402, detail=str(exc)) from exc
+        count_refusal(token_info, await native_model_name(payload.model_id, payload.model_row_id))
+        raise credit_refused(exc) from exc
     except credit.ChatStorageUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     execution_protocol_version = _admission_execution_protocol_version()
@@ -479,7 +482,8 @@ async def retry_failed_run(
     try:
         await credit.precheck(user_id, project_id, api_key_id=token_info["api_key_id"], payer=token_info.get("payer"))
     except credit.QuotaExceeded as exc:
-        raise HTTPException(status_code=402, detail=str(exc)) from exc
+        count_refusal(token_info, source_run.model_name if source_run is not None else None)
+        raise credit_refused(exc) from exc
     except credit.ChatStorageUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -691,7 +695,8 @@ async def temp_completion(
     except durable_errors.DurableRunError as exc:
         raise _run_error(exc) from exc
     except credit.QuotaExceeded as exc:
-        raise HTTPException(status_code=402, detail=str(exc)) from exc
+        count_refusal(token_info, await native_model_name(payload.model_id, payload.model_row_id))
+        raise credit_refused(exc) from exc
     except credit.ChatStorageUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     execution_protocol_version = _admission_execution_protocol_version()
@@ -949,7 +954,8 @@ async def compact_conversation(
     try:
         await credit.precheck(user_id, project_id, api_key_id=token_info["api_key_id"], payer=token_info.get("payer"))
     except credit.QuotaExceeded as exc:
-        raise HTTPException(status_code=402, detail=str(exc)) from exc
+        count_refusal(token_info, await native_model_name(payload.model_id, payload.model_row_id))
+        raise credit_refused(exc) from exc
     except credit.ChatStorageUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -1096,7 +1102,8 @@ async def compact_temp_thread(
     try:
         await credit.precheck(user_id, project_id, api_key_id=token_info["api_key_id"], payer=token_info.get("payer"))
     except credit.QuotaExceeded as exc:
-        raise HTTPException(status_code=402, detail=str(exc)) from exc
+        count_refusal(token_info, await native_model_name(payload.model_id, payload.model_row_id))
+        raise credit_refused(exc) from exc
     except credit.ChatStorageUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
 

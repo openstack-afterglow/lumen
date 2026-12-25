@@ -76,7 +76,7 @@ API-key 일반 completion run은 text `execution_mode="chat"`만 허용하지만
 | MCP connector bundles | `GET /v1/admin/mcp-bundles`, `POST /v1/admin/mcp-bundles/{slug}/install` (`require_admin`). Slugs are `notion` and `github`. Install materializes a `scope="global"` MCP source and is idempotent by destination: a second call returns the existing row with `created=false` and never rewrites it, because rewriting bumps `config_version` and revokes every user's OAuth connection. Bundles carry no credential; each user then authorizes through the existing `/v1/mcp-servers/{id}/oauth` flow. An installed connector a user has not connected is silently absent from that user's runs rather than warning on each one. |
 | GitHub MCP Registry catalog | `GET /v1/admin/mcp-registry`, `POST /v1/admin/mcp-registry/install-all`, `POST /v1/admin/mcp-registry/{entry_id}/install` (`require_admin`). Install takes `label` (default: the entry name), `variables` for URL templates, `auth_mode` (required for templates), and `headers` only with `auth_mode=admin`. The same template may be installed again with another label to create a second connection. Publication is catalogue availability only: each owner must approve the exact global revision through `set_mcp_activation` before a run can use it (migration 026). |
 | MCP connections | `GET /v1/admin/mcp-connections` lists global connections with `template_key`, `connection_label`, `transport` (`http` or `sse`), `auth_mode`, tool catalog (`tools`, `tool_count`), `catalog_refreshed_at`, and `catalog_error`. `POST /v1/admin/mcp-connections` creates one (`transport` only `http|sse`; stdio is rejected with 422; unknown fields are 422). `PATCH /v1/admin/mcp-connections/{id}` changes `headers` or `is_active`, each bumping `config_version`. `POST /v1/admin/mcp-connections/{id}/catalog/refresh` re-discovers tools and returns the `added`/`removed`/`changed` diff. An OAuth connection is discovered with the caller's own token. A failed discovery keeps the last good catalog and records only the error type. `DELETE /v1/admin/mcp-connections/{id}` removes one. Bundle install (`POST /v1/admin/mcp-bundles/{slug}/install?label=`) accepts a label for a second connection. |
-| Memory/usage | `GET/POST /v1/memories`, `GET /v1/memories/document`, search, patch/delete (signed Afterglow dashboard ingress only); `GET /v1/usage`, `/keys`, `/timeseries`, `/records` (Keystone session only; API keys get 403 `keystone_session_required`) |
+| Memory/usage | `GET/POST /v1/memories`, `GET /v1/memories/document`, search, patch/delete (signed Afterglow dashboard ingress only); `GET /v1/usage`, `/keys`, `/timeseries`, `/records`, `/rates` (Keystone session only; API keys get 403 `keystone_session_required`) |
 | Chat first paint | `GET /v1/bootstrap`: `{models, conversations, active_runs, usage, agents, workspaces}`, each `{"status": 200, "body": <that route's response>}` or `{"status": <that route's refusal status>}` under one authentication; each section keeps its own route's scope check |
 | Keystone-only key/admin management / scoped resources | `/v1/api-keys`, owner limits와 `/v1/admin/*`는 Keystone-only. Agent/workspace/code/Git 및 `/v1/assets`는 해당 service action과 owner scope를 요구하며 0.6.21 API 키(모델 API 전용)는 사용할 수 없다 |
 
@@ -548,10 +548,72 @@ API 키 발급·목록·이름·owner 한도 관리는 Keystone-only이며 curre
 5. **Admission 검사 및 Quota 오류**: Provider 호출 전 admission gate에서 사용자 월·주간 사용량과 키 월·주간 사용량을 검사한다. 한도 도달/초과 시:
    - 사용자 지갑: 402/429 `월 사용 한도를 초과했습니다` 또는 `주간 사용 한도를 초과했습니다`
    - Native route (`/v1/temp-completions` 등): 402 `API 키 월 사용 한도를 초과했습니다` 또는 `API 키 주간 사용 한도를 초과했습니다`
-   - Compat route (OpenAI `/v1/chat/completions`, Anthropic `/v1/messages`): HTTP 429 오류와 키 전용 메시지(`CompletionError(429, ...)`) 보존
+   - Compat route: HTTP 429와 `code`, `X-Lumen-Limit-Source: lumen`. 메시지는 사용·예약·한도와 초기화 시각을 담는다([거절 코드](#refused-calls-which-limit-whose-limit))
    주간 쿼터/한도가 설정되지 않은 경우 주간 합계 쿼리를 실행하지 않는다.
 6. **Overshoot 및 기존 Run 동작**: 별도 credit reservation 없이 사전 검사만 수행하므로, 동시 요청 또는 한 요청 분량만큼 한도를 초과하여 수락될 수 있으며(overshoot), 이후 요청부터 차단한다. 이미 수락되어 queued/running 상태인 run은 유효성 스냅샷으로 완료 처리된다.
 7. **Idempotency Replay**: 이미 수락된 run의 동일한 `Idempotency-Key` 재전송은 한도 초과 이후에도 precheck보다 앞선 멱등성 조회로 기존 run descriptor를 정상 반환한다.
+
+### Refused calls: which limit, whose limit
+
+A refused inference call names the side that refused it. Read `code` and the `X-Lumen-Limit-Source` header; do not parse the message text.
+
+| `code` | `X-Lumen-Limit-Source` | Meaning |
+|---|---|---|
+| `api_key_monthly_limit`, `api_key_weekly_limit` | `lumen` | This API key reached its own credit limit |
+| `user_monthly_limit`, `user_weekly_limit` | `lumen` | The key owner or signed-in user reached their credit limit |
+| `domain_credit_insufficient` | `lumen` | The organization's credit pool cannot cover the call. No balance is shown |
+| `provider_rate_limited` | `provider` | The model provider answered 429. Its limits are shared by the whole organization |
+
+- Status is unchanged: 429 on OpenAI, Anthropic and Gemini compatible routes, 402 on native routes for a Lumen limit. An upstream 429 is 429 on every synchronous text and embedding route; most of them used to answer 502.
+- `Retry-After` appears only with `provider_rate_limited`, in whole seconds, and only when the provider sent a usable value of at most one day. A Lumen limit has a reset time, not a retry time, so retrying before it resets does not help.
+- The message of a key or user limit states used, reserved and limit credits, the credits this request would hold, and the UTC reset time. Reserved credits belong to calls in progress and to calls whose provider result is unknown.
+- A streaming call opens the provider before Lumen sends HTTP 200, so both kinds of refusal arrive as an HTTP status before the first byte, not as a stream event.
+
+| Protocol | Where the code is |
+|---|---|
+| OpenAI Chat, Responses, Embeddings, Images, Audio | `error.code`; `error.type` is `rate_limit_error` for `provider_rate_limited` |
+| Anthropic Messages | `error.code` beside `error.type="rate_limit_error"` (a Lumen addition, on limit refusals only) |
+| Gemini | `error.details[]` `google.rpc.ErrorInfo` with `reason` and `domain` (`lumen` or `provider`), plus `google.rpc.RetryInfo` when a wait is known |
+| Native | `detail` keeps its text; `code`, `message`, `limit` (the object described below) and `resets_at` are added beside it |
+| Durable runs | `error_code` and `safe_message` of `run.failed`. A media or batch run keeps `provider_rejected` with the upstream status in its message |
+
+### `GET /v1/limits`
+
+For an API key with any inference scope. It returns `generated_at`, `current`, `limits`, `request_limits` and `provider_limits` for the calling key only. It checks no quota, records nothing and costs nothing, so a key that is over its limit can still read why. A service key sees its own limits and never the pool balance.
+
+```json
+{
+  "generated_at": "2026-12-25T10:30:45Z",
+  "current": {
+    "minute": {"requests": 4, "limited": 1, "errors": 0, "input_tokens": 3800, "cached_input_tokens": 0, "output_tokens": 1400},
+    "hour": {"requests": 120, "limited": 12, "errors": 1, "input_tokens": 102000, "cached_input_tokens": 0, "output_tokens": 38000},
+    "day": {"requests": 900, "limited": 40, "errors": 3, "input_tokens": 810000, "cached_input_tokens": 0, "output_tokens": 300000}
+  },
+  "limits": [
+    {"kind": "api_key_monthly", "api_key_id": 7, "label": "CLI", "used": 8.0, "reserved": 2.0, "limit": 10.0,
+     "unit": "credits", "resets_at": "2027-01-01T00:00:00Z", "blocked": true}
+  ],
+  "request_limits": {"rpm": null, "tpm": null, "enforced": false},
+  "provider_limits": [
+    {"provider": "anthropic", "model": "claude-sonnet-5-5", "observed_at": "2026-12-25T10:30:40Z",
+     "requests": {"limit": 50, "remaining": 12, "resets_at": "2026-12-25T10:31:00Z"},
+     "input_tokens": null, "output_tokens": null, "tokens": null}
+  ]
+}
+```
+
+### `GET /v1/usage/rates`
+
+For a Keystone dashboard session, authorized like the other `/v1/usage` routes: `scope=self` (default) or `scope=domain` for a live domain manager. Query: `window=hour|day|month` (default `day`), `api_key_id`, `model`. It returns the `/v1/limits` fields plus `window`, `bucket`, `view`, `peak`, `series`, `models` and `history_starts_at`.
+
+- `series` has 60 minutes, 24 hours or 30 days of UTC buckets, zero filled, with the bucket in progress last. Each bucket splits `requests` into `success`, `lumen_limited`, `provider_limited` and `errors`.
+- `current.minute` is the last full minute. `current.hour` and `current.day` are the last 60 and 1,440 minutes including the minute in progress. `requests` counts every outcome and `limited` is both kinds of refusal.
+- `peak.rpm` counts every outcome; `peak.tpm` is input plus output tokens. Both need minute rows, which are kept for 48 hours, so with `window=month` the peak covers the last 48 hours only.
+- `input_tokens` is total input, including `cached_input_tokens` (cache reads).
+- `limits` lists every ceiling with `limit: null` for an unlimited one. `used` and `reserved` are the values the reservation check compares, so they always explain a refusal. A call is also refused when its own hold does not fit into what remains, so `blocked: false` does not guarantee the next call. In the domain view the pool appears as `domain_monthly` and keys carry no label. The pool ceiling is the monthly limit or, if lower, what the prepaid balance still covers; the second has no reset time.
+- `request_limits` is empty because Lumen enforces no request or token rate.
+- `provider_limits` is the last value the provider reported per model, up to 24 hours old, for models the caller can discover. The numbers are the organization's at the provider and are shared by every Lumen user. Check `observed_at`.
+- Counting is approximate by design: a process that dies loses about one second, and calls before migration 048 are absent (`history_starts_at`). The usage ledger stays the billing record.
 
 ### 사용량 Surface 구별
 
@@ -620,7 +682,7 @@ Individual cancel은 미시작 run을 취소하지만 이미 provider 결과가 
 
 `GET /v1/usage/records?limit=1..100&before_id=&source=web|api`는 최신순 record와 `next_before_id`를 반환한다. Keystone 세션 전용이며 API 키는 403 `keystone_session_required`다. 개인·Gateway 키 사용량은 소유자의 `scope=self` 보기에 `api_key_id`와 함께 나타난다. 서비스 키 사용량은 도메인 관리자의 `scope=domain` 보기에 나타나지만 관리자 본인의 행이 아니므로 `api_key_id`·`conversation_id`·`run_id`는 모두 `null`이다. Record의 `uncached_input_tokens`, `cache_read_input_tokens`, `cache_creation_5m_input_tokens`, `cache_creation_1h_input_tokens`로 히트를 확인하고 `credited_cost`로 사용 크레딧을 확인한다. Keystone 관리자 `GET /v1/admin/stats/users/{user_id}`의 각 record는 `raw_cost`와 실행 모델 cache 범주별 `cache_costs_usd`·`cache_price_sources`도 반환한다(advisor 같은 별도 managed component 비용은 이 분할에 포함되지 않는다). Public record는 `raw_cost`, pricing snapshot, usage component, provider-reported cost를 제외한다.
 
-Keystone dashboard usage (`GET /v1/usage`, `/v1/usage/timeseries`, `/v1/usage/keys`, `/v1/usage/records`) takes `scope=self|domain` (default `self`).
+Keystone dashboard usage (`GET /v1/usage`, `/v1/usage/timeseries`, `/v1/usage/keys`, `/v1/usage/records`, [`/v1/usage/rates`](#get-v1usagerates)) takes `scope=self|domain` (default `self`).
 - `self` returns the caller's own usage across every payer: history from before migration 037, personal and Claude Gateway key usage billed to the caller's wallet, and the caller's domain-paid dashboard usage. Other members' rows never appear.
 - `scope=domain` returns the domain pool's usage (`payer_domain_id` = the caller's domain) and requires live domain-manager authority. Members get 403 `domain_manager_required`. Records retain `api_key_id`, `conversation_id` and `run_id` only for the caller's own rows. All other records, including service-key usage without a human actor, return `null` for those fields. The domain key aggregates mask key names and prefixes.
 - Every record and key row carries `billing_scope` (`user` or `domain`; history from before 037 is `user`). The summary adds `view` and `by_payer[{billing_scope, credited_cost, prompt_tokens, completion_tokens, request_count}]`. Under `self` its quota fields are the caller's actor-wide monthly guard; under `domain` they come from the pool. Timeseries items add `credited_cost_by_payer{user, domain}`.
@@ -632,7 +694,7 @@ Keystone dashboard usage (`GET /v1/usage`, `/v1/usage/timeseries`, `/v1/usage/ke
 단일 API process의 HTTP/SSE capacity가 차면 provider I/O·durable admission 전에 429와 `Retry-After: 1`을 반환한다. SSE 한도는 인증/schema 검증 뒤 streaming request에만 적용하며 run events와 virtual `model=lumen`도 포함한다. Realtime WS(native/OpenAI/Gemini)는 ticket/token 소비·upstream 전에 별도 capacity를 예약하고 포화/drain 시 WebSocket upgrade 대신 HTTP 503을 반환한다. Drain은 신규 HTTP에도 503, global receive body 상한 초과는 413이다. Admission 경계의 오류 body는 `{ "detail": "..." }`일 수 있으며 아래 route별 compat error envelope와 구분한다. 기존 연결은 drain/한도 변경으로 끊지 않고 provider·정산 cleanup 완료까지 capacity를 점유한다.
 
 
-주요 오류는 unauthenticated/invalid key 401, project mismatch 또는 scope denial 403, invalid request 422(Anthropic Messages 계열은 400 `invalid_request_error`), quota 402(native) / 429(compat), idempotency conflict 409, store/config unavailable 503, expired event cursor 410이다. OpenAI route가 생성하는 HTTP 오류는 최상위 `{ "error": { "message": ..., "type": ..., "code": ... } }`, Anthropic route가 생성하는 오류는 최상위 `{ "type": "error", "error": { "type": ..., "message": ... } }` 구조를 사용한다. 인증·admission 경계 오류는 `{ "detail": ... }`일 수 있다. 호환 스트리밍 failure는 in-band SSE error, Native 스트리밍 실패는 `run.failed` 이벤트로 전달된다.
+주요 오류는 unauthenticated/invalid key 401, project mismatch 또는 scope denial 403, invalid request 422(Anthropic Messages 계열은 400 `invalid_request_error`), quota 402(native) / 429(compat; [거절 코드](#refused-calls-which-limit-whose-limit)), provider rate limit 429, idempotency conflict 409, store/config unavailable 503, expired event cursor 410이다. OpenAI route가 생성하는 HTTP 오류는 최상위 `{ "error": { "message": ..., "type": ..., "code": ... } }`, Anthropic route가 생성하는 오류는 최상위 `{ "type": "error", "error": { "type": ..., "message": ... } }` 구조를 사용한다. 인증·admission 경계 오류는 `{ "detail": ... }`일 수 있다. 호환 스트리밍 failure는 in-band SSE error, Native 스트리밍 실패는 `run.failed` 이벤트로 전달된다.
 
 ## OpenAI Decisions
 

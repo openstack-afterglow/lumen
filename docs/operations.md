@@ -1,5 +1,46 @@
 # 운영 가이드
 
+## Usage rates, limits and provider rate limits (migration 048)
+
+Migration 048 adds `chat_usage_rates` and changes no existing table. Apply it with the normal migration procedure before the new API and workers start. Older processes ignore the table; until all of them are replaced, their calls are missing from the rates. Rolling back leaves the table unused.
+
+- **What is counted.** One row per UTC minute and one per UTC hour for each owner, paying domain, project, API key, model, source and outcome (`success`, `lumen_limited`, `provider_limited`, `error`), with requests and input, cached input and output tokens. No content, no request IDs. Lumen's own title and memory calls are not counted.
+- **How.** Each API and worker process adds calls in memory and writes the sums about once a second as one additive upsert. A settled call is recorded after the transaction holding its unique ledger row or journal segment commits; a refused or failed call is recorded once where it ends. A lock conflict is retried; any other write failure is dropped with the warning `usage rates dropped count=<n>`, because repeating an uncertain write could count twice. Requests never wait for it.
+- **Size and retention.** Minute rows live 48 hours and hour rows 90 days. An online-text worker deletes expired rows hourly in batches of 5,000 (`purged expired usage rate rows`). If no online-text worker runs, the table only grows.
+- **Provider limits.** The Bifrost runtime reads only the documented `anthropic-ratelimit-*`, `x-ratelimit-*` and `retry-after` headers, reduces them to bounded numbers and UTC times, and drops everything else. Lumen keeps the last value per upstream account and model in one Redis hash (`lumen:provider-rate-limits:v1`, 24 hours) and writes it at most every five seconds per model, always on a 429. Losing Redis only empties `provider_limits`. The service and its Bifrost binary ship in one image; an older binary simply reports nothing.
+
+To find out why calls are refused, group the last hour by outcome and model:
+
+```sql
+SELECT outcome, model_name, SUM(requests) FROM chat_usage_rates
+WHERE grain = 'minute' AND bucket_start >= UTC_TIMESTAMP() - INTERVAL 1 HOUR
+GROUP BY outcome, model_name ORDER BY 3 DESC;
+```
+
+`lumen_limited` means a credit limit in Lumen; `provider_limited` means the provider's organization limit.
+
+### Old `reserved` and `unknown` stateless holds
+
+`chat_stateless_call_reservations` rows count against every matching user, key and pool limit until they are `settled` or `released`. There is no expiry, and that is intended: an `unknown` hold is a call the provider may have charged for, so freeing it by age would write the charge off.
+
+| Status | How it arises | How it ends |
+|---|---|---|
+| `reserved` | The call is in progress, or the process died before the call ended | The same process settles, releases or marks it `unknown`. After a crash nothing does |
+| `unknown` | The request may have reached the provider, and no complete usage came back: timeout, 5xx, a stream cut or abandoned, usage above the hold | Only an operator decision |
+
+Two paths left holds although the provider had certainly not been called. Both now release: a reservation whose commit succeeded but whose caller was cancelled or lost the answer, and a call that failed because the local Bifrost runtime was unavailable. Existing rows are not touched by the upgrade.
+
+Holds made before 0.6.55 can be very large, because they covered the model's whole context. A few of them can block a user on their own. List them first; this only reads:
+
+```sql
+SELECT event_id, user_id, api_key_id, payer_domain_id, status, bound_credits, created_at
+FROM chat_stateless_call_reservations
+WHERE status IN ('reserved', 'unknown') AND created_at < UTC_TIMESTAMP() - INTERVAL 1 DAY
+ORDER BY bound_credits DESC;
+```
+
+Decide each row from evidence, never by age. Compare its time, model and token usage with the provider's usage report. If the provider charged, settle the same event with that usage (`stateless_credit.settle`); if it provably did not, release it (`stateless_credit.finish(event_id, uncertain=False)`). Where the evidence is missing, leave the hold and raise the affected limit instead. Both functions take the wallet and pool locks and refresh the pool's reserved total; do not edit the rows by SQL. The table does not store the model or the upstream request ID, so matching is by time and user. An admin route that lists these holds and records a reasoned settlement or release would make this routine; it is not part of this change.
+
 ## Image gallery and chat image generation (047)
 
 Apply additive migration 047 using the normal stopped-writer backup and migration procedure before starting the API and online media workers. Existing runs stay private. Native image generation and editing accept `share` (default `false`) and optional client-supplied `style` metadata; `style` is not sent to the provider. Choose sharing only for organization-project content suitable for other members. Use `GET /v1/chat/images/gallery?view=mine` to recover completed runs in the current project, or `view=shared` for organization shares. Continue with the returned opaque `next` token as `before`. Sharing and unsharing affect the whole run, including every generated image.

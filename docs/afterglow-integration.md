@@ -535,7 +535,7 @@ Native Run의 실행 과정을 실시간으로 수신하기 위해 SSE 스트림
    - `null`은 해당 계층 한도 없음을 의미하며, 시스템 쿼터 `0`은 제한 없음을 의미합니다.
 3. **Admission Precheck 및 한도 초과 (Quota Exceeded)**:
    - LLM Provider 호출 직전 사전 검사를 수행합니다.
-   - **Compat Route (OpenAI/Anthropic)**: 한도 초과 시 **HTTP 429 Too Many Requests**와 키 전용 오류 메시지 반환.
+   - **Compat Route (OpenAI/Anthropic/Gemini)**: 한도 초과 시 **HTTP 429 Too Many Requests**와 `code`(예: `api_key_monthly_limit`), `X-Lumen-Limit-Source: lumen`을 반환합니다. 공급자 속도 제한은 `provider_rate_limited`와 `X-Lumen-Limit-Source: provider`이며 `Retry-After`가 있을 수 있습니다. 키는 `GET /v1/limits`로 자신의 한도와 사용량을 언제든 조회할 수 있습니다. 자세한 내용은 [API 참조](api-reference.md#refused-calls-which-limit-whose-limit)를 봅니다.
    - **Native Route**: 한도 초과 시 **HTTP 402 Payment Required** 반환.
 4. **Overshoot 및 기존 Run**:
    - 사전 검사(Admission gate) 기반이므로, 동시 요청에 의해 당월 한도를 일부 초과(overshoot)하여 수락될 수 있으며, 초과 이후 수신되는 신규 요청부터 차단됩니다. 이미 진행 중인 Run은 중단되지 않고 완료됩니다.
@@ -593,7 +593,7 @@ FastAPI 프레임워크 특성에 따라 HTTP 예외 발생 시 반환되는 JSO
 | **409 Conflict** | 동일 `Idempotency-Key`에 다른 Intent 전달, Key limit 수치 상충 |
 | **410 Gone** | SSE Event Cursor 만료 |
 | **422 Unprocessable Entity** | `Idempotency-Key`가 구문상 올바른 UUID 형식이 아님, Request body 검증 실패(Anthropic Messages 계열 제외) |
-| **429 Too Many Requests** | Compat Completion 호출 시 당월 Credit Quota 초과 |
+| **429 Too Many Requests** | Compat Completion 호출 시 Lumen Credit 한도 초과(`X-Lumen-Limit-Source: lumen`) 또는 공급자 속도 제한(`X-Lumen-Limit-Source: provider`, `Retry-After` 가능) |
 | **502 Bad Gateway** | 업스트림 LLM Provider 네트워크/응답 오류 |
 | **503 Service Unavailable** | 요청 처리 시점에 DB 연결/스토어 장애가 발생한 경우. Worker 부재만으로는 503을 반환하지 않으며 수락된 작업은 Queued 상태로 유지됨 |
 

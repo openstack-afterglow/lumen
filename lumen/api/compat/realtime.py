@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 
+from lumen.api.refusals import count_refusal
 from lumen.auth import ensure_model_key_route, ensure_scopes
 from lumen.config import get_settings
 from lumen.services import api_key_store, credit
@@ -159,8 +160,9 @@ async def _compat_socket(websocket: WebSocket, *, wire: str, kind: str = "conver
         # A model of another realtime kind: the client picked the wrong endpoint for it.
         await websocket.close(code=4400)
         return
-    except credit.DomainCreditInsufficient as exc:
-        await websocket.close(code=4429, reason=exc.code)
+    except credit.QuotaExceeded as exc:
+        count_refusal(principal, model)
+        await websocket.close(code=4429, reason=getattr(exc, "code", "quota_exceeded"))
         return
     except Exception:
         await websocket.close(code=1011)
@@ -169,8 +171,8 @@ async def _compat_socket(websocket: WebSocket, *, wire: str, kind: str = "conver
         await run_realtime_session(websocket, run_id=result["session_id"], token=result["connect_token"], wire=wire)
     except WebSocketDisconnect:
         pass
-    except credit.DomainCreditInsufficient as exc:
-        await websocket.close(code=4429, reason=exc.code)
+    except credit.QuotaExceeded as exc:
+        await websocket.close(code=4429, reason=getattr(exc, "code", "quota_exceeded"))
     except Exception:
         await websocket.close(code=1011)
     else:

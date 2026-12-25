@@ -576,7 +576,7 @@ def _core(monkeypatch):
             "provider_name": "openai",
         }
 
-    async def fake_precheck(u, p, api_key_id=None, *, payer=None):
+    async def fake_precheck(u, p, api_key_id=None, *, payer=None, model=None):
         return None
 
     async def fake_once(**kw):
@@ -848,7 +848,7 @@ class TestOpenAIEndpoint:
     async def test_forwards_api_key_id_to_precheck(self, client, _auth, monkeypatch):
         calls = []
 
-        async def fake_precheck(user_id, project_id, api_key_id=None, *, payer=None):
+        async def fake_precheck(user_id, project_id, api_key_id=None, *, payer=None, model=None):
             calls.append((user_id, project_id, api_key_id))
 
         async def fake_resolve(model, *, provider=None, operation="chat"):
@@ -884,7 +884,7 @@ class TestOpenAIEndpoint:
         assert calls[0] == ("u1", "p1", 7)
 
     async def test_key_quota_exceeded_returns_429_before_provider(self, client, _auth, monkeypatch):
-        async def quota_precheck(user_id, project_id, api_key_id=None, *, payer=None):
+        async def quota_precheck(user_id, project_id, api_key_id=None, *, payer=None, model=None):
             raise core.CompletionError(429, "API 키 월 사용 한도를 초과했습니다")
 
         async def forbidden_provider(**kw):

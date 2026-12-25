@@ -4,6 +4,7 @@
 
 | Method | Path | Summary | Auth | Scopes | Request body | Success | operationId |
 | --- | --- | --- | --- | --- | --- | --- | --- |
+| GET | `/v1/bootstrap` | Chat Bootstrap | Keystone (X-Auth-Token), Keystone (Bearer), API key (Bearer), API key (x-api-key) | — | — | 200 | `chat_bootstrap_v1_bootstrap_get` |
 | GET | `/v1/capabilities` | Get Chat Capabilities | Keystone (X-Auth-Token), Keystone (Bearer), API key (Bearer), API key (x-api-key) | `models:read` | — | 200 | `get_chat_capabilities_v1_capabilities_get` |
 | POST | `/v1/chat/decisions` | Create Decision | Keystone (X-Auth-Token), Keystone (Bearer), API key (Bearer), API key (x-api-key) | `decisions:write` | application/json | 200 | `create_decision_v1_chat_decisions_post` |
 | POST | `/v1/chat/embeddings` | Create Embeddings | Keystone (X-Auth-Token), Keystone (Bearer), API key (Bearer), API key (x-api-key) | `embeddings:write` | [EmbedRequest](schemas.md#embedrequest) | 200 | `create_embeddings_v1_chat_embeddings_post` |

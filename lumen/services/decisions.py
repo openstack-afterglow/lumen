@@ -14,7 +14,7 @@ import httpx
 from lumen.config import get_settings
 from lumen.models.billing import Payer
 from lumen.models.decision_contracts import DecisionRequest
-from lumen.services import credit, provider_metadata, stateless_credit
+from lumen.services import credit, limits, provider_metadata, stateless_credit, usage_rates
 from lumen.services.api_key_store import ApiKeyAuthorityUnavailable, ApiKeyForbidden
 from lumen.services.durable_runs.api_completion import _REJECTION_STATUSES
 from lumen.services.inference_authority import authorize_new_io
@@ -37,7 +37,8 @@ _RATE_KEYS = ("input_price_per_token", "cache_read_price_per_token", "cache_writ
 
 
 class DecisionError(Exception):
-    def __init__(self, status_code: int, message: str, *, uncertain: bool = False):
+    def __init__(self, status_code: int, message: str, *, uncertain: bool = False, code: str | None = None):
+        self.code = code or (limits.PROVIDER_RATE_LIMITED if status_code == 429 else None)
         self.status_code = status_code
         self.message = message
         self.uncertain = uncertain
@@ -311,6 +312,7 @@ async def transport(route: dict, body: DecisionRequest, *, on_dispatch: Callable
     return result
 
 
+@usage_rates.metered
 async def decide(*, route: dict, body: DecisionRequest, user_id: str, project_id: str,
                  api_key_id: int | None, required_scopes: tuple[str, ...], source: str = "api",
                  payer: Payer | None = None,
@@ -374,7 +376,7 @@ async def accounted_call(*, user_id: str, project_id: str, api_key_id: int | Non
         reserved = False
         return response, settled
     except credit.QuotaExceeded as exc:
-        raise DecisionError(429, str(exc)) from exc
+        raise DecisionError(429, exc.public_message, code=getattr(exc, "code", "quota_exceeded")) from exc
     except ApiKeyForbidden as exc:
         raise DecisionError(403, "inference authority revoked") from exc
     except ApiKeyAuthorityUnavailable as exc:

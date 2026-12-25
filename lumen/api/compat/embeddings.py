@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field, StrictStr, ValidationError
 
 from lumen.api.compat.google import GoogleModelRoute
 from lumen.api.compat.openai import openai_error_response
+from lumen.api.refusals import LimitRefused
 from lumen.auth import Principal, require_api_key_scopes
 from lumen.services import embeddings
 
@@ -71,7 +72,7 @@ async def _run(model: str, inputs: list[str], *, principal: Principal, dimension
             dimensions=dimensions, task_type=task_type, title=title,
         )
     except embeddings.EmbeddingError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        raise LimitRefused(exc.status_code, exc.message, code=exc.code, retry_after=exc.retry_after) from exc
 
 
 @router.post("/embeddings", openapi_extra={"security": [{"APIKeyBearer": []}, {"XApiKey": []}]})
@@ -86,7 +87,7 @@ async def openai_embeddings(body: OpenAIEmbeddingRequest,
     except HTTPException as exc:
         return openai_error_response(
             exc.status_code, str(exc.detail),
-            code="domain_credit_insufficient" if exc.detail == "domain_credit_insufficient" else "embedding_error",
+            code=getattr(exc, "code", None) or "embedding_error", retry_after=getattr(exc, "retry_after", None),
         )
     return {"object": "list", "data": _openai_vectors(result["embeddings"], body.encoding_format),
             "model": result["model"], "usage": {"prompt_tokens": result["usage"]["prompt_tokens"],

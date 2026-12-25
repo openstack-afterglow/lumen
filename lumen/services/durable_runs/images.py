@@ -700,7 +700,7 @@ async def _execute_image_run_inner(run_id: str, *, owner: str, payload: dict, ca
                       error_code="canceled" if canceled else None, safe_message="image run canceled" if canceled else None)
     except credit.QuotaExceeded as exc:
         await _finish(run_id, status="failed", message_id=None, owner=owner,
-                      error_code=getattr(exc, "code", "quota_exceeded"), safe_message="credit quota is exhausted")
+                      error_code=getattr(exc, "code", "quota_exceeded"), safe_message=exc.public_message or "credit quota is exhausted")
     except MediaDispatchStale:
         # Authority was never denied; every bounded attempt timed out before provider I/O.
         await _finish(run_id, status="failed", message_id=None, owner=owner, error_code="inference_authority_unavailable",

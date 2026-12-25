@@ -7,6 +7,7 @@ from fastapi.routing import APIRoute
 from starlette.exceptions import HTTPException
 
 from lumen.services.completion_api import CompletionError
+from lumen.services.limits import limit_source, refusal_headers
 from lumen.services.provider_errors import ProviderError
 
 _STATUS = {
@@ -20,14 +21,23 @@ def is_google_model_path(path: str) -> bool:
     return path == "/v1beta/models" or path.startswith("/v1beta/models/")
 
 
-def google_error(code: int, message: str) -> dict:
+def google_error(code: int, message: str, *, reason: str | None = None, retry_after: int | None = None) -> dict:
     code = 400 if code == 422 else code
-    return {"error": {"code": code, "message": message, "status": _STATUS.get(code, "UNKNOWN")}}
+    error: dict = {"code": code, "message": message, "status": _STATUS.get(code, "UNKNOWN")}
+    if source := limit_source(reason):
+        error["details"] = [{"@type": "type.googleapis.com/google.rpc.ErrorInfo", "reason": reason, "domain": source}]
+        if source == "provider" and retry_after is not None:
+            error["details"].append({"@type": "type.googleapis.com/google.rpc.RetryInfo", "retryDelay": f"{retry_after}s"})
+    return {"error": error}
 
 
-def google_error_response(code: int, message: str, headers: dict | None = None) -> JSONResponse:
-    payload = google_error(code, message)
-    return JSONResponse(payload, status_code=payload["error"]["code"], headers={"Cache-Control": "no-store", **(headers or {})})
+def google_error_response(
+    code: int, message: str, headers: dict | None = None, *, reason: str | None = None, retry_after: int | None = None,
+) -> JSONResponse:
+    payload = google_error(code, message, reason=reason, retry_after=retry_after)
+    return JSONResponse(payload, status_code=payload["error"]["code"], headers={
+        "Cache-Control": "no-store", **(headers or {}), **refusal_headers(reason, retry_after),
+    })
 
 
 class GoogleModelRoute(APIRoute):
@@ -43,9 +53,10 @@ class GoogleModelRoute(APIRoute):
                 return google_error_response(400, f"Invalid request: {', '.join(fields)}")
             except HTTPException as exc:
                 message = exc.detail if isinstance(exc.detail, str) else "Request rejected"
-                return google_error_response(exc.status_code, message, exc.headers)
+                return google_error_response(exc.status_code, message, exc.headers, reason=getattr(exc, "code", None),
+                                             retry_after=getattr(exc, "retry_after", None))
             except CompletionError as exc:
-                return google_error_response(exc.status_code, exc.message)
+                return google_error_response(exc.status_code, exc.message, reason=exc.code, retry_after=exc.retry_after)
             except ProviderError as exc:
                 # A rejected provider credential is not a rejected Lumen API key.
                 status = exc.status_code if exc.status_code in {400, 422, 429, 504} else 502

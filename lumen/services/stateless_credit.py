@@ -1,9 +1,11 @@
 """Atomic content-free stateless holds, sharing the durable wallet lock order."""
 from __future__ import annotations
 
+from contextlib import suppress
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import anyio
 from sqlalchemy import select, text
 
 from lumen.models.billing import Payer
@@ -37,7 +39,16 @@ async def reserve(*, event_id: str, user_id: str, project_id: str, api_key_id: i
                 bound_credits=bound, status="reserved", created_at=now,
             ))
             await credit.refresh_domain_reserved(session, payer)
-    await retry_deadlocks(transaction)
+    try:
+        await retry_deadlocks(transaction)
+    except credit.QuotaExceeded:
+        raise
+    except BaseException:
+        # A cancelled call or a lost COMMIT answer can leave a stored hold that no caller owns.
+        # The provider is only called after this returns, so releasing it is a proven no-charge.
+        with anyio.CancelScope(shield=True), suppress(Exception):
+            await finish(event_id, uncertain=False, payer=payer)
+        raise
 
 
 async def finish(event_id: str, *, uncertain: bool, payer: Payer | None = None) -> None:

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, 
 from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from lumen.api.refusals import count_refusal, credit_refused
 from lumen.auth import Principal, credential_authority_snapshot, ensure_scopes, require_scopes
 from lumen.models.api_requests import ImageEditRequest, ImageGenerationRequest
 from lumen.models.chat_contracts import ChatRunDescriptor
@@ -30,7 +31,7 @@ def image_error(exc: Exception) -> HTTPException:
     if isinstance(exc, ProviderValidationError):
         return HTTPException(status_code=422, detail=str(exc))
     if isinstance(exc, credit.QuotaExceeded):
-        return HTTPException(status_code=402, detail=str(exc))
+        return credit_refused(exc)
     if isinstance(exc, assets.AssetUnavailable):
         return HTTPException(status_code=503, detail=str(exc))
     if isinstance(exc, assets.AssetError):
@@ -84,6 +85,8 @@ async def admit(
         credit.QuotaExceeded,
         ProviderValidationError,
     ) as exc:
+        if isinstance(exc, credit.QuotaExceeded):
+            count_refusal(principal, payload.model_id)
         if compat and isinstance(exc, durable_errors.MediaModelAmbiguous):
             raise HTTPException(status_code=409, detail="model_route_ambiguous") from exc
         raise image_error(exc) from exc

@@ -1,7 +1,7 @@
 """API-key authenticated OpenAI and Gemini Decisions wire endpoints."""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, Request
 
 from lumen.api.compat.openai import openai_error_response
 from lumen.api.decisions import (
@@ -10,6 +10,7 @@ from lumen.api.decisions import (
     ProviderDecisionRoute,
     parse_gemini_request,
 )
+from lumen.api.refusals import LimitRefused
 from lumen.auth import Principal, require_api_key_scopes
 from lumen.models.decision_contracts import DecisionRequest
 from lumen.services import decisions, gemini_decisions
@@ -31,7 +32,7 @@ async def create_decision(body: DecisionRequest,
     except decisions.DecisionError as exc:
         return openai_error_response(
             exc.status_code, exc.message,
-            code="domain_credit_insufficient" if exc.message == "domain_credit_insufficient" else "decision_error",
+            code=exc.code or "decision_error",
         )
     return {key: result[key] for key in ("model", "answers", "usage")}
 
@@ -55,4 +56,4 @@ async def create_gemini_decision(
             payer=principal.get("payer"),
         )
     except decisions.DecisionError as exc:
-        raise HTTPException(exc.status_code, exc.message) from exc
+        raise LimitRefused(exc.status_code, exc.message, code=exc.code) from exc

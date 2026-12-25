@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from lumen.api.refusals import LimitRefused, count_refusal, credit_refused
 from lumen.auth import Principal, credential_authority_snapshot, require_scopes
 from lumen.models.api_requests import SpeechRequest, TranscriptionRequest
 from lumen.services import assets, credit, openai_compat
@@ -16,6 +17,7 @@ from lumen.services.durable_runs import errors as durable_errors
 from lumen.services.durable_runs import queries
 from lumen.services.durable_runs.audio import admit_audio_run, audio_result
 from lumen.services.durable_runs.media import rejection_http_response
+from lumen.services.limits import PROVIDER_RATE_LIMITED, REFUSAL_CODES
 from lumen.services.providers.errors import ProviderValidationError
 
 router = APIRouter()
@@ -30,7 +32,7 @@ def audio_error(exc: Exception) -> HTTPException:
     if isinstance(exc, (durable_errors.DurableRunInputError, ProviderValidationError)):
         return HTTPException(status_code=422, detail=str(exc))
     if isinstance(exc, credit.QuotaExceeded):
-        return HTTPException(status_code=402, detail=str(exc))
+        return credit_refused(exc)
     if isinstance(exc, assets.AssetUnavailable):
         return HTTPException(status_code=503, detail=str(exc))
     if isinstance(exc, assets.AssetError):
@@ -59,6 +61,8 @@ async def admit(payload: SpeechRequest | TranscriptionRequest, *, kind: str, pri
         )
     except (durable_errors.DurableRunError, assets.AssetError, assets.AssetUnavailable,
             ChatStorageUnavailable, credit.QuotaExceeded, ProviderValidationError) as exc:
+        if isinstance(exc, credit.QuotaExceeded):
+            count_refusal(principal, payload.model_id)
         if compat and isinstance(exc, durable_errors.MediaModelAmbiguous):
             raise HTTPException(status_code=409, detail="model_route_ambiguous") from exc
         raise audio_error(exc) from exc
@@ -88,9 +92,10 @@ async def completed_audio(run_id: str, *, principal: Principal, request: Request
                 if terminal is not None and getattr(terminal.payload, "error_code", None) == "provider_rejected":
                     # The hold was released at zero: the refusal is reported with the upstream status class.
                     status, _error_type, refusal = rejection_http_response(terminal.payload.safe_message)
-                    raise HTTPException(status_code=status, detail=refusal)
-                if terminal is not None and getattr(terminal.payload, "error_code", None) == "domain_credit_insufficient":
-                    raise HTTPException(status_code=402, detail="domain_credit_insufficient")
+                    raise LimitRefused(status, refusal, code=PROVIDER_RATE_LIMITED if status == 429 else None)
+                if terminal is not None and getattr(terminal.payload, "error_code", None) in REFUSAL_CODES:
+                    raise LimitRefused(402, terminal.payload.error_code, code=terminal.payload.error_code,
+                                       message=terminal.payload.safe_message)
                 message = terminal.payload.safe_message if terminal is not None else "Audio run failed"
                 raise HTTPException(status_code=500, detail=message or "Audio run failed")
         except (durable_errors.DurableRunError, assets.AssetError, assets.AssetUnavailable,

@@ -69,6 +69,7 @@ from lumen.models.chat_runs import (
     ChatToolApproval,
 )
 from lumen.models.stateless_reservations import StatelessCallReservation
+from lumen.models.usage_rates import ChatUsageRate
 from lumen.models.vault import VaultNote, VaultRevision
 
 __all__ = [
@@ -143,4 +144,5 @@ __all__ = [
     "ChatAgentReservation",
     "ChatDelegationGroup",
     "ChatDelegationCall",
+    "ChatUsageRate",
 ]

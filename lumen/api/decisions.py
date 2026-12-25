@@ -10,6 +10,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import ValidationError
 
+from lumen.api.refusals import LimitRefused
 from lumen.auth import Principal, require_scopes
 from lumen.models.decision_contracts import MAX_DECISION_BODY_BYTES, NativeDecisionRequest
 from lumen.models.gemini_decision_contracts import (
@@ -203,4 +204,4 @@ async def create_decision(request: Request,
             raise HTTPException(413, "decision request body exceeds 16 MiB")
         return await decisions.decide(route=route, body=body or _openai_request(raw), **caller)
     except decisions.DecisionError as exc:
-        raise HTTPException(exc.status_code, exc.message) from exc
+        raise LimitRefused(exc.status_code, exc.message, code=exc.code) from exc

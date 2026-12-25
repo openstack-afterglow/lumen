@@ -91,6 +91,14 @@ Live provider IDs with reviewed native metadata, or unannotated compatible IDs.
 | `expires_at` | string | yes | — | Expires At |
 | `interval_seconds` | integer | yes | — | Interval Seconds |
 
+### ErrorDetailResponse
+
+Native error body whose ``detail`` is a message string. Used for OpenAPI documentation.
+
+| Field | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `detail` | string | yes | — | Detail |
+
 ### HTTPValidationError
 
 | Field | Type | Required | Default | Notes |
@@ -510,6 +518,7 @@ Anthropic organization-report token categories; consistent rows sum to ``tokens`
 | `api_key_configured` | boolean | yes | — | Api Key Configured |
 | `api_key_source` | string \| null | yes | — | Api Key Source |
 | `api_key_env` | string \| null | yes | — | Api Key Env |
+| `key_hint` | string \| null | no | — | Administrator-only masked prefix of the stored API key, if available |
 | `subscription_status` | string | yes | — | Subscription Status |
 | `subscription_expires_at` | string (date-time) \| null | yes | — | Subscription Expires At |
 | `allowed_model_ids` | array of integer \| null | yes | — | Allowed Model Ids |

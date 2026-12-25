@@ -1,6 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.6.56 — 2026-12-25
+
+- **거절 이유와 한도 코드 / Refusals that say which limit:** 추론 호출이 거절되면 `api_key_monthly_limit`, `api_key_weekly_limit`, `user_monthly_limit`, `user_weekly_limit`, `domain_credit_insufficient`, `provider_rate_limited` 중 하나를 `code`로, 거절한 쪽을 `X-Lumen-Limit-Source: lumen|provider` 헤더로 알린다. 키·사용자 한도 메시지는 사용·예약·한도 크레딧과 초기화 시각을 담고, 조직 풀 잔액은 보여주지 않는다. 상태 코드(호환 429, native 402)와 각 프로토콜의 오류 형식은 그대로다. / A refused inference call carries a stable code and the side that refused it. Key and user limits state used, reserved and limit credits and the reset time; pool balances stay hidden. Statuses and error shapes are unchanged.
+- **공급자 429 / Provider 429:** `/v1/messages`, `/v1/responses` 등에서 502 `upstream model error`로 바뀌던 공급자 속도 제한을 429로 돌려주고, 공급자가 보낸 유효한 `Retry-After`(초)를 전달한다. 스트리밍은 첫 바이트를 보내기 전에 429로 끝난다. / An upstream rate limit is now 429 instead of 502, with the provider's validated `Retry-After`, also for streams before the first byte.
+- **사용률 조회 / Usage rates:** 대시보드용 `GET /v1/usage/rates`가 분·시간·일 단위 요청과 토큰, 거절된 호출, 최고 RPM·TPM, 모델별 합계, 한도와 공급자 한도를 돌려준다. API 키용 `GET /v1/limits`는 한도를 넘은 키도 비용 없이 호출할 수 있다. Lumen은 분당 한도를 강제하지 않는다. / New dashboard rates and an API-key limits route that an over-limit key can still call at no cost. Lumen enforces no per-minute limit.
+- **공급자 한도 헤더 / Provider limit headers:** Bifrost가 공식 문서의 속도 제한 헤더만 읽어 범위가 정해진 숫자와 시각으로 바꾼다. 계정·모델별 최신 값은 Redis에 24시간 보관한다. / Only documented rate-limit headers are parsed into bounded numbers and times; the latest value per account and model is kept for 24 hours.
+- **남는 예약 수정 / Holds left behind:** 공급자를 호출하지 않은 것이 확실한 두 경우(예약 저장 직후 요청 취소, 로컬 Bifrost 런타임 사용 불가)에 크레딧 예약이 남던 문제를 고쳤다. 결과를 알 수 없는 `unknown` 예약은 계속 유지하며, 기존 예약은 바꾸지 않는다. / Two cases that certainly never reached a provider no longer leave a credit hold. Holds with an unknown result stay, and existing rows are not changed.
+- DB migration: **048** (`chat_usage_rates`, additive). Minute rows are kept 48 hours, hour rows 90 days.
 
 ## 0.6.55 — 2026-12-25
 

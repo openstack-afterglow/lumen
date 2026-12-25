@@ -388,6 +388,13 @@ async def _serve() -> None:
         if purged:
             logger.info("purged expired temporary chat threads count=%d", purged)
 
+    async def purge_usage_rates() -> None:
+        from lumen.services import usage_rates
+
+        purged = await usage_rates.purge_expired()
+        if purged:
+            logger.info("purged expired usage rate rows count=%d", purged)
+
     async def expire_inputs() -> None:
         expired_run_ids = await expire_pending_inputs()
         if expired_run_ids:
@@ -429,6 +436,7 @@ async def _serve() -> None:
     if loop.serves_online_text:
         auxiliary_jobs = [
             _Maintenance("temp_purge", purge_temp, interval=3_600),
+            _Maintenance("usage_rate_purge", purge_usage_rates, interval=3_600),
             _Maintenance("workspace_reconcile", reconcile_workspaces, interval=1.0),
             _Maintenance("input_expiry", expire_inputs, interval=1.0),
             _Maintenance("realtime_expiry", expire_realtime, interval=60.0),
@@ -532,7 +540,9 @@ async def _serve() -> None:
         if loop.active:
             await asyncio.gather(*loop.active.values(), return_exceptions=True)
         from lumen.db import close_db
+        from lumen.services import usage_rates
 
+        await usage_rates.flush()
         await chat_checkpointer.close()
         try:
             await registry.close()
