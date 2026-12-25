@@ -50,7 +50,6 @@ _EDIT_FIELDS = frozenset({
 def _compat_error(exc: HTTPException) -> JSONResponse:
     code = {402: 429, 422: 400}.get(exc.status_code, exc.status_code)
     return openai_error_response(code, getattr(exc, "message", None) or str(exc.detail),
-                                 type_="timeout_error" if code == 504 else None,
                                  code=getattr(exc, "code", None), retry_after=getattr(exc, "retry_after", None))
 
 
