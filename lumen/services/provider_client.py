@@ -314,7 +314,9 @@ async def _execute(
     try:
         base_url, token = await get_bifrost_runtime()
     except BifrostRuntimeError:
-        raise APIConnectionError() from None
+        unavailable = APIConnectionError()
+        unavailable.not_sent = True
+        raise unavailable from None
     client = httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=False, trust_env=False,
                                transport=httpx.AsyncHTTPTransport(retries=0))
     response: httpx.Response | None = None

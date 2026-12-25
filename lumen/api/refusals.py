@@ -1,6 +1,6 @@
 """Limit refusals on native ``{"detail": "..."}`` routes.
 
-``detail`` stays the string clients already show. ``code``, ``message`` and ``limit`` are added beside it, and the
+``detail`` stays the string clients already show. ``code``, ``message``, ``limit`` and ``resets_at`` are added beside it, and the
 ``X-Lumen-Limit-Source`` header names the side that refused.
 """
 
@@ -27,6 +27,7 @@ class LimitRefused(HTTPException):
 async def limit_refused_handler(_request: Request, exc: LimitRefused) -> JSONResponse:
     extra = {} if exc.code is None else {
         "code": exc.code, "message": exc.message, "limit": exc.limit.public() if exc.limit is not None else None,
+        "resets_at": limits.iso(exc.limit.resets_at) if exc.limit is not None else None,
     }
     return JSONResponse({"detail": exc.detail, **extra}, status_code=exc.status_code, headers=exc.headers)
 

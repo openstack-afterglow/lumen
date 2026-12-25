@@ -385,7 +385,8 @@ class _OnlineReservation:
 
 def _provider_rejected(hold: _OnlineReservation | None, exc: Exception) -> None:
     if hold is not None and (
-        isinstance(exc, ProviderError) and exc.known_rejection or isinstance(exc, errors.ProviderSubscriptionError)
+        isinstance(exc, ProviderError) and (exc.known_rejection or exc.not_sent)
+        or isinstance(exc, errors.ProviderSubscriptionError)
     ):
         hold.dispatched = False
 

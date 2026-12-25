@@ -126,7 +126,7 @@ async def _completed_image(run_id: str, *, principal: Principal, request: Reques
                                                  code=PROVIDER_RATE_LIMITED if status == 429 else None)
                 if terminal is not None and getattr(terminal.payload, "error_code", None) in REFUSAL_CODES:
                     code = terminal.payload.error_code
-                    return openai_error_response(429, refusal_message(code, None) or code, code=code)
+                    return openai_error_response(429, refusal_message(code, None) or terminal.payload.safe_message or code, code=code)
                 message = terminal.payload.safe_message if terminal is not None else "Image generation failed"
                 return openai_error_response(500, message or "Image generation failed", type_="api_error")
         except (durable_errors.DurableRunError, assets.AssetError, assets.AssetUnavailable, ChatStorageUnavailable) as exc:

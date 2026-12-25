@@ -17,8 +17,8 @@ DOMAIN_CREDIT_INSUFFICIENT = "domain_credit_insufficient"
 _NAMES = {
     "api_key_monthly": "this API key's monthly credit limit",
     "api_key_weekly": "this API key's weekly credit limit",
-    "user_monthly": "the key owner's monthly credit limit",
-    "user_weekly": "the key owner's weekly credit limit",
+    "user_monthly": "the user's monthly credit limit",
+    "user_weekly": "the user's weekly credit limit",
 }
 REFUSAL_CODES = frozenset({*(f"{kind}_limit" for kind in _NAMES), DOMAIN_CREDIT_INSUFFICIENT})
 MAX_RETRY_AFTER_SECONDS = 86_400

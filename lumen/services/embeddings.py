@@ -209,7 +209,7 @@ async def embed(
         dispatched = False
         raise EmbeddingError(exc.status_code, "embedding protocol unsupported") from None
     except ProviderError as exc:
-        dispatched = not exc.known_rejection
+        dispatched = not (exc.known_rejection or exc.not_sent)
         if isinstance(exc, RateLimitError):
             raise EmbeddingError(429, limits.provider_refusal_message(exc.retry_after),
                                  code=limits.PROVIDER_RATE_LIMITED, retry_after=exc.retry_after) from None

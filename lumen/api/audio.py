@@ -94,7 +94,8 @@ async def completed_audio(run_id: str, *, principal: Principal, request: Request
                     status, _error_type, refusal = rejection_http_response(terminal.payload.safe_message)
                     raise LimitRefused(status, refusal, code=PROVIDER_RATE_LIMITED if status == 429 else None)
                 if terminal is not None and getattr(terminal.payload, "error_code", None) in REFUSAL_CODES:
-                    raise LimitRefused(402, terminal.payload.error_code, code=terminal.payload.error_code)
+                    raise LimitRefused(402, terminal.payload.error_code, code=terminal.payload.error_code,
+                                       message=terminal.payload.safe_message)
                 message = terminal.payload.safe_message if terminal is not None else "Audio run failed"
                 raise HTTPException(status_code=500, detail=message or "Audio run failed")
         except (durable_errors.DurableRunError, assets.AssetError, assets.AssetUnavailable,
