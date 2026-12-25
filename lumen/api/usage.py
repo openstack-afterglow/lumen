@@ -11,7 +11,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from lumen.api.domain_pools import require_domain_manager
 from lumen.auth import Principal, require_scopes
 from lumen.models.chat_contracts import UsageRecordPage
+from lumen.services import limits_view
 from lumen.services import stats as stats_service
+from lumen.services.credit import ChatStorageUnavailable
 from lumen.services.usage import UsageView, list_usage_records, user_usage_summary
 
 router = APIRouter()
@@ -65,6 +67,21 @@ async def get_usage_keys(
         for key in keys:
             key["name"] = key["key_prefix"] = None
     return {"view": view.scope, "keys": keys}
+
+
+@router.get("/usage/rates")
+async def get_usage_rates(
+    window: Literal["hour", "day", "month"] = Query(default="day"),
+    api_key_id: int | None = Query(default=None, gt=0),
+    model: str | None = Query(default=None, max_length=190),
+    view: UsageView = Depends(_view),
+    principal: Principal = Depends(_dashboard),
+):
+    """Request and token rates with refused calls, credit limits, and the provider's last reported limits."""
+    try:
+        return await limits_view.usage_rates_view(view, principal, window=window, api_key_id=api_key_id, model=model)
+    except ChatStorageUnavailable as exc:
+        raise HTTPException(503, str(exc)) from exc
 
 
 @router.get("/usage/records", response_model=UsageRecordPage)

@@ -524,8 +524,11 @@ def ensure_model_key_route(principal: Principal, method: str, route: str | None)
     """Authorize the exact model surface, independently of dynamic request scopes."""
     if principal["credential_class"] not in {"personal_key", "service_key"}:
         return
-    from lumen.service_authority import MODEL_API_KEY_ROUTE_SCOPES
+    from lumen.service_authority import MODEL_API_KEY_ANY_INFERENCE_ROUTES, MODEL_API_KEY_ROUTE_SCOPES
 
+    if (method, route) in MODEL_API_KEY_ANY_INFERENCE_ROUTES:
+        ensure_any_inference_scope(principal)
+        return
     scope = MODEL_API_KEY_ROUTE_SCOPES.get((method, route))
     if scope is None:
         raise HTTPException(403, "Model API keys cannot access this endpoint")
@@ -621,6 +624,18 @@ def ensure_scopes(principal: Principal, *required: str) -> Principal:
     missing = sorted(action for action in set(required) if not authorize(action, principal))
     if missing:
         raise HTTPException(status_code=403, detail=f"Required service action denied: {', '.join(missing)}")
+    return principal
+
+
+def ensure_any_inference_scope(principal: Principal) -> Principal:
+    """An API key that may run at least one kind of inference; other credentials are refused."""
+    from lumen.policy import authorize
+    from lumen.service_authority import MODEL_API_KEY_INFERENCE_SCOPES
+
+    if principal["auth_type"] != "api_key":
+        raise HTTPException(status_code=401, detail="API 키가 필요합니다")
+    if not any(authorize(scope, principal) for scope in MODEL_API_KEY_INFERENCE_SCOPES):
+        raise HTTPException(status_code=403, detail="An inference scope is required")
     return principal
 
 

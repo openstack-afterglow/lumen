@@ -19,6 +19,7 @@ from fastapi.openapi.utils import get_openapi
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from lumen.api.refusals import LimitRefused, limit_refused_handler
 from lumen.cache import close_cache
 from lumen.config import get_settings
 from lumen.db import close_db, init_db
@@ -391,6 +392,7 @@ from lumen.api.compat import embeddings as compat_embeddings
 from lumen.api.compat import files as compat_files
 from lumen.api.compat import gemini as compat_gemini
 from lumen.api.compat import images as compat_images
+from lumen.api.compat import limits as compat_limits
 from lumen.api.compat import openai as compat_openai
 from lumen.api.compat import realtime as compat_realtime
 from lumen.api.compat import responses as compat_responses
@@ -442,6 +444,7 @@ for router, tag in (
     (compat_decisions.router, "OpenAI Decisions Compat"),
     (compat_openai.router, "OpenAI Compat"),
     (compat_cli.router, "Coding CLI Model Catalog"),
+    (compat_limits.router, "API Key Limits"),
     (compat_anthropic.router, "Anthropic Compat"),
     (compat_responses.router, "OpenAI Responses Compat"),
     (compat_files.router, "OpenAI Files Compat"),
@@ -549,6 +552,7 @@ def custom_openapi() -> dict:
         ("/v1/messages/count_tokens", "post"),
         ("/v1/models", "get"),
         ("/v1/cli/models", "get"),
+        ("/v1/limits", "get"),
         ("/v1/claude-gateway/v1/messages", "post"),
         ("/v1/claude-gateway/v1/messages/count_tokens", "post"),
         ("/v1/claude-gateway/v1/models", "get"),
@@ -626,6 +630,7 @@ def custom_openapi() -> dict:
         ("/v1/usage/timeseries", "get"): ["usage:read"],
         ("/v1/usage/keys", "get"): ["usage:read"],
         ("/v1/usage/records", "get"): ["usage:read"],
+        ("/v1/usage/rates", "get"): ["usage:read"],
         ("/v1/chat/batches", "post"): ["native:batches:write"],
         ("/v1/chat/batches", "get"): ["native:batches:read"],
         ("/v1/chat/batches/{batch_id}", "get"): ["native:batches:read"],

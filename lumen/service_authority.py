@@ -87,6 +87,9 @@ MODEL_API_KEY_ROUTE_SCOPES = {
     ("WEBSOCKET", "/v1beta/realtime"): "compat:realtime:write",
 }
 MODEL_API_KEY_SCOPES = frozenset(MODEL_API_KEY_ROUTE_SCOPES.values())
+MODEL_API_KEY_INFERENCE_SCOPES = MODEL_API_KEY_SCOPES - {"models:read"}
+# Open to a key that holds any one inference scope: it reports that key's own limits and runs nothing.
+MODEL_API_KEY_ANY_INFERENCE_ROUTES = frozenset({("GET", "/v1/limits")})
 
 
 def capabilities(principal: dict) -> frozenset[str]:
