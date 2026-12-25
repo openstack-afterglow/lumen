@@ -384,8 +384,7 @@ async def _execute(
                 await _mark_rejected(provider_auth, fingerprint)
             rejection = error_for_status(response.status_code)
             if response.status_code == 429:
-                seconds = response.headers.get("X-Lumen-Upstream-Retry-After", "")
-                rejection.retry_after = retry_after_seconds(int(seconds)) if seconds.isdecimal() else None
+                rejection.retry_after = retry_after_seconds(response.headers.get("X-Lumen-Upstream-Retry-After"))
             raise rejection
         if body.get("stream"):
             if "text/event-stream" not in response.headers.get("content-type", ""):

@@ -83,7 +83,9 @@ def refusal_message(code: str | None, status: LimitStatus | None, *, requested: 
 
 
 def retry_after_seconds(value: object) -> int | None:
-    """A provider wait time already parsed to whole seconds; anything else is dropped."""
+    """A provider wait time in whole seconds, at most a day; anything else is dropped."""
+    if isinstance(value, str) and value.isdecimal() and len(value) <= len(str(MAX_RETRY_AFTER_SECONDS)):
+        value = int(value)
     return value if type(value) is int and 0 <= value <= MAX_RETRY_AFTER_SECONDS else None
 
 
