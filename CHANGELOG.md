@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.6.55 — 2026-12-25
+
+- **호출당 크레딧 예약 축소 / Smaller credit holds per call:** Claude·Gemini 호출이 모델 전체 context(100만 토큰) 대신 실제 요청에서 증명되는 입력 상한만 예약한다. 1시간 cache 가격은 요청이 1시간 cache를 지정할 때만 예약한다. 한도가 남아 있는데도 `429`로 거절되던 문제를 고친다. 상한을 증명할 수 없는 요청(원격 PDF, server tool 등)은 이전처럼 전체 context를 예약한다. / Claude and Gemini calls hold only the input bound proven from the request instead of the whole model context, and the 1-hour cache price only when requested. Requests without a provable bound keep the full hold.
+- DB migration: none.
+
 ## 0.6.54 — 2026-12-22
 
 - Anthropic 공식 카탈로그에 Claude Opus 5.6 및 Sonnet 5.6 추가 / Added Claude Opus 5.6 and Sonnet 5.6 to the official Anthropic catalog.
