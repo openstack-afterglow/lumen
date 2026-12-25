@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -20,7 +21,16 @@ from test_gemini_sdk_compat import boundary, catalog  # noqa: F401 — pytest fi
 
 from lumen.api.refusals import LimitRefused, credit_refused, limit_refused_handler
 from lumen.main import app
-from lumen.services import api_key_store, credit, embeddings, limits, provider_limits, stateless_credit, usage_rates
+from lumen.services import (
+    api_key_store,
+    credit,
+    embeddings,
+    limits,
+    limits_view,
+    provider_limits,
+    stateless_credit,
+    usage_rates,
+)
 from lumen.services.limits import LimitStatus
 
 # The prefix alone selects key authentication; the key store is a double.
@@ -269,6 +279,13 @@ async def test_the_latest_provider_limits_are_kept_on_success_and_on_429(caller,
     assert entry["requests"] == _SNAPSHOT["requests"] and entry["input_tokens"] == _SNAPSHOT["input_tokens"]
     assert entry["output_tokens"] is None and entry["tokens"] is None
     assert set(entry) == {"provider", "model", "observed_at", "requests", "input_tokens", "output_tokens", "tokens"}
+    # The routes read it through the catalog this caller can discover.
+    principal = model_key_principal(("compat:completions:write",))
+    assert await limits_view._provider_limits(principal) == [entry]
+    hidden = {**_ROUTE, "required_scopes": ["native:tools:execute"]}
+    with monkeypatch.context() as patch:
+        patch.setattr(limits_view.routing, "list_api_models", AsyncMock(return_value=[hidden]))
+        assert await limits_view._provider_limits(principal) == []
     # Not another connection's model of the same name, and not a day-old value.
     assert await provider_limits.visible([{**_ROUTE, "provider_id": 9}]) == []
     assert await provider_limits.visible([_ROUTE], now=datetime.now(UTC) + timedelta(hours=25)) == []
