@@ -715,9 +715,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "a6b105f09bdb698e8201f503208417f4b2d94f0951f66f42ebbc906dc1855886",
-  "reviewed_at": "2026-12-24T20:45:59Z",
-  "summary": "Credit holds for Claude and Gemini are sized from the request; release 0.6.55"
+  "source_sha256": "a7685acc5915f27c873649b54966448a6e121803b9e4ad353d723504e5284d30",
+  "reviewed_at": "2026-12-25T10:13:58Z",
+  "summary": "Release 0.6.56; usage rates, limits and refusal codes"
 }
 ```
 <!-- architecture-review:end -->

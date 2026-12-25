@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.56 — 2026-12-25
 
 - **거절 이유와 한도 코드 / Refusals that say which limit:** 추론 호출이 거절되면 `api_key_monthly_limit`, `api_key_weekly_limit`, `user_monthly_limit`, `user_weekly_limit`, `domain_credit_insufficient`, `provider_rate_limited` 중 하나를 `code`로, 거절한 쪽을 `X-Lumen-Limit-Source: lumen|provider` 헤더로 알린다. 키·사용자 한도 메시지는 사용·예약·한도 크레딧과 초기화 시각을 담고, 조직 풀 잔액은 보여주지 않는다. 상태 코드(호환 429, native 402)와 각 프로토콜의 오류 형식은 그대로다. / A refused inference call carries a stable code and the side that refused it. Key and user limits state used, reserved and limit credits and the reset time; pool balances stay hidden. Statuses and error shapes are unchanged.
 - **공급자 429 / Provider 429:** `/v1/messages`, `/v1/responses` 등에서 502 `upstream model error`로 바뀌던 공급자 속도 제한을 429로 돌려주고, 공급자가 보낸 유효한 `Retry-After`(초)를 전달한다. 스트리밍은 첫 바이트를 보내기 전에 429로 끝난다. / An upstream rate limit is now 429 instead of 502, with the provider's validated `Retry-After`, also for streams before the first byte.
