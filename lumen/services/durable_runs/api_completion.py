@@ -713,7 +713,7 @@ async def _execute(run_id: str, *, owner: str, payload: dict, capability_snapsho
     except ApiKeyAuthorityUnavailable:
         pre_io_error = ("inference_authority_unavailable", "Current inference authority is unavailable")
     except credit.QuotaExceeded as exc:
-        pre_io_error = (getattr(exc, "code", "quota_exceeded"), "credit quota is exhausted")
+        pre_io_error = (getattr(exc, "code", "quota_exceeded"), exc.public_message or "credit quota is exhausted")
     except DurableRunConflict:
         pre_io_error = ("provider_configuration_changed", "provider configuration changed after admission")
     except DurableRunInputError:

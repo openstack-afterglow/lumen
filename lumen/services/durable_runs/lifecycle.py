@@ -15,7 +15,7 @@ from lumen.models.chat_runs import (
     ChatTempThread,
     ChatToolApproval,
 )
-from lumen.services import credit, worker_routing
+from lumen.services import credit, usage_rates, worker_routing
 from lumen.services.run_protocol_v2 import transition_allowed
 from lumen.services.run_store import (
     NONTERMINAL,
@@ -404,7 +404,7 @@ async def recover_stale_runs(*, owner: str, registration_id: str, limit: int = 1
     runs this registration may itself claim are returned for launch; others remain
     queued for their own class/pool.
     """
-    from .execution import _finish
+    from .execution import _MODEL_CALL_ENDPOINTS, _call_source, _finish
 
     factory = _factory()
     now = _now()
@@ -444,6 +444,8 @@ async def recover_stale_runs(*, owner: str, registration_id: str, limit: int = 1
             if started_segments:
                 for segment in started_segments:
                     fail_unresolved_segment(segment, error_code="provider_result_unknown")
+                    if run.run_kind == "completion" and segment.endpoint in _MODEL_CALL_ENDPOINTS:
+                        usage_rates.record_run(session, run, usage_rates.ERROR, source=_call_source(run, segment.endpoint))
                 run.lease_fence = int(run.lease_fence or 0) + 1
                 run.lease_owner = fenced_owner(owner, run.lease_fence)
                 run.lease_expires_at = now + timedelta(seconds=_LEASE_SECONDS)

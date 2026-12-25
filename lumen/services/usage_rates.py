@@ -19,6 +19,7 @@ from typing import Any, NamedTuple
 
 from sqlalchemy import case, event, func, select, text
 from sqlalchemy.dialects.mysql import insert
+from sqlalchemy.orm import Session
 
 from lumen.db import get_session_factory, is_db_available
 from lumen.models.billing import Payer
@@ -100,7 +101,28 @@ def record(
         logger.warning("usage rate not recorded", exc_info=True)
 
 
+def record_run(
+    session: Any, run: Any, outcome: str, *, model: str | None = None, source: str | None = None,
+    input_tokens: int = 0, cached_input_tokens: int = 0, output_tokens: int = 0,
+) -> None:
+    """Count one provider call or refusal of a durable run when the caller's transaction commits."""
+    from lumen.services.credit import run_payer
+
+    try:
+        call = {
+            "user_id": run.user_id, "project_id": run.project_id, "api_key_id": run.api_key_id,
+            "payer": run_payer(run), "model": model or run.model_name, "source": source or run.source,
+            "input_tokens": input_tokens, "cached_input_tokens": cached_input_tokens, "output_tokens": output_tokens,
+        }
+    except Exception:
+        logger.warning("usage rate not recorded", exc_info=True)
+        return
+    after_commit(session, lambda: record(outcome, **call))
+
+
 def outcome_of(code: str | None) -> str:
+    if code == "quota_exceeded":
+        return LUMEN_LIMITED
     return {"lumen": LUMEN_LIMITED, "provider": PROVIDER_LIMITED}.get(limits.limit_source(code) or "", ERROR)
 
 
@@ -112,7 +134,7 @@ def metered(function):
             return await function(**arguments)
         except Exception as exc:
             code = getattr(exc, "code", None)
-            record(LUMEN_LIMITED if code == "quota_exceeded" else outcome_of(code), user_id=arguments["user_id"],
+            record(outcome_of(code), user_id=arguments["user_id"],
                    project_id=arguments["project_id"], api_key_id=arguments.get("api_key_id"),
                    payer=arguments.get("payer"), model=arguments["route"].get("model_name"),
                    source=arguments.get("source", "api"))
@@ -124,7 +146,7 @@ def metered(function):
 def after_commit(session: Any, action: Callable[[], None]) -> None:
     """Run ``action`` once if the session's transaction commits; a rolled-back attempt records nothing."""
     target = getattr(session, "sync_session", None)
-    if target is None:
+    if not isinstance(target, Session):
         return
     done = False
 
@@ -139,8 +161,11 @@ def after_commit(session: Any, action: Callable[[], None]) -> None:
         nonlocal done
         done = True
 
-    event.listen(target, "after_commit", committed)
-    event.listen(target, "after_rollback", rolled_back)
+    try:
+        event.listen(target, "after_commit", committed)
+        event.listen(target, "after_rollback", rolled_back)
+    except Exception:
+        logger.warning("usage rate not recorded", exc_info=True)
 
 
 async def _flush_soon() -> None:

@@ -39,7 +39,7 @@ from lumen.models.chat_batches import ChatBatch, ChatBatchFile, ChatBatchItem, C
 from lumen.models.chat_runs import ChatModelCallReservation, ChatRun, ChatRunEventRow, ChatRunSegment
 from lumen.services import auxiliary
 from lumen.services.api_key_store import ApiKeyAuthorityUnavailable, ApiKeyForbidden, current_api_key_scopes
-from lumen.services.credit import DomainCreditInsufficient, QuotaExceeded, run_payer
+from lumen.services.credit import QuotaExceeded, run_payer
 from lumen.services.durable_runs import api_completion, audio, images, lifecycle
 from lumen.services.durable_runs.admission import _intent_with_credential_authority
 from lumen.services.durable_runs.budgets import retry_deadlocks
@@ -543,7 +543,9 @@ def _prepared(batch, item):
 
 def _input_fault(exc):
     # Never persist exception text: it can contain prompts, provider URLs or credentials.
-    return exc.code if isinstance(exc, (BatchError, DomainCreditInsufficient)) else "invalid_batch_input"
+    if isinstance(exc, (BatchError, QuotaExceeded)):
+        return getattr(exc, "code", "invalid_batch_input")
+    return "invalid_batch_input"
 
 
 async def _validate(lease):

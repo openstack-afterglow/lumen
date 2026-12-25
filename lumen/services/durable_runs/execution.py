@@ -30,9 +30,11 @@ from lumen.services import (
     credit,
     engine,
     extensions_store,
+    limits,
     native_compaction,
     provider_client,
     provider_metadata,
+    usage_rates,
     worker_routing,
 )
 from lumen.services import conversation_store as cs
@@ -318,6 +320,45 @@ async def _finish(
         await wake_run(wake_parent)
 
 
+# Segments that are one model call each; tool segments are not, except the advisor's own call.
+_MODEL_CALL_ENDPOINTS = ("chat_completions", "context_compaction")
+
+
+def _call_source(run: ChatRun, endpoint: str) -> str:
+    """Compaction is Lumen's own cost unless a domain pays, exactly as in the usage ledger."""
+    return "system" if endpoint == "context_compaction" and run.payer_domain_id is None else run.source
+
+
+def _failure_outcome(error: BaseException | None) -> str:
+    limited = isinstance(error, Exception) and model_fallback.failure_reason(error) == "rate_limited"
+    return usage_rates.PROVIDER_LIMITED if limited else usage_rates.ERROR
+
+
+def _count_single_call(session, run: ChatRun, *, status: str, error_code: str | None, safe_message: str | None,
+                       reserved: bool) -> None:
+    """Count a media, realtime or API run that ends unbilled; its settlement already counted a billed one."""
+    from .media import rejection_http_response
+
+    rejected = error_code == "provider_rejected"
+    if run.usage_reconciled_at is not None and not rejected:
+        return
+    if status == "canceled" and not reserved:
+        return  # Stopped before any provider call.
+    limited = rejected and rejection_http_response(safe_message)[0] == 429
+    usage_rates.record_run(session, run, usage_rates.PROVIDER_LIMITED if limited else usage_rates.outcome_of(error_code))
+
+
+async def _count_unfinished_calls(session, run: ChatRun, *, error_code: str | None) -> None:
+    """Count what a chat run leaves uncounted: its Lumen refusal, or a reply that was stopped in flight."""
+    if usage_rates.outcome_of(error_code) == usage_rates.LUMEN_LIMITED:
+        usage_rates.record_run(session, run, usage_rates.LUMEN_LIMITED)
+    for endpoint in (await session.execute(select(ChatRunSegment.endpoint).where(
+        ChatRunSegment.run_id == run.id, ChatRunSegment.status == "provider_started",
+        ChatRunSegment.endpoint.in_(_MODEL_CALL_ENDPOINTS),
+    ))).scalars().all():
+        usage_rates.record_run(session, run, usage_rates.ERROR, source=_call_source(run, endpoint))
+
+
 async def _finish_transaction(
     run_id: str,
     *,
@@ -395,6 +436,9 @@ async def _finish_transaction(
                 reservation is None or reservation.status != "settled" or run.usage_reconciled_at is None
             ):
                 raise DurableRunProviderResultUnknown("unsettled media run cannot complete")
+            if status != "completed":
+                _count_single_call(session, run, status=status, error_code=error_code, safe_message=safe_message,
+                                   reserved=reservation is not None)
             if reservation is not None and reservation.status == "reserved" and status != "completed":
                 segment = (
                     await session.execute(
@@ -434,6 +478,8 @@ async def _finish_transaction(
                 )
                 .values(status="unknown", settled_at=_now())
             )
+        if run.run_kind == "completion" and status != "completed":
+            await _count_unfinished_calls(session, run, error_code=error_code)
         await append_event(session, run, _event(run, "run.stage.changed", {"stage": "finalizing"}))
         run.status = "finalizing"
         if usage_record is not None:
@@ -470,6 +516,7 @@ async def _finish_transaction(
                 run_id=run.id,
                 execution_route=usage_record.get("execution_route", run.capability_snapshot),
                 breakdown=usage_record.get("breakdown"),
+                count_rate=False,
             )
             run.usage_reconciled_at = _now()
             await append_event(
@@ -977,6 +1024,7 @@ class _DurableExecutionHooks:
                 execution_route=route,
                 usage_components=components,
                 breakdown=breakdown,
+                count_rate=False,
             )
 
     @receipt_owner
@@ -1116,13 +1164,14 @@ class _DurableExecutionHooks:
                 route=resolved_route,
             )
             return {**parsed, "usage": usage_payload}
-        except BaseException:
+        except BaseException as exc:
             if not segment_completed:
                 await self._fail(
                     segment_id=segment_id,
                     ordinal=ordinal,
                     endpoint="context_compaction",
                     turn_ordinal=round_index,
+                    error=exc,
                 )
             raise
 
@@ -1621,6 +1670,39 @@ class _DurableExecutionHooks:
         snapshot = (usage or {}).get("_fallback_pricing", run.pricing_snapshot)
         return credit.credits_for_cost(cost, snapshot["margin_multiplier"], snapshot["chat_credit_per_usd"])
 
+    @staticmethod
+    def _count_failed(session, run: ChatRun, endpoint: str, error: BaseException | None = None,
+                      model: str | None = None) -> None:
+        if endpoint in _MODEL_CALL_ENDPOINTS:
+            usage_rates.record_run(session, run, _failure_outcome(error), model=model, source=_call_source(run, endpoint))
+
+    @staticmethod
+    def _count_completed(session, run: ChatRun, endpoint: str, usage: dict | None, result: dict | None) -> None:
+        """Count a model call when its journal segment first completes; a replay never reaches this."""
+        try:
+            if endpoint in _MODEL_CALL_ENDPOINTS:
+                breakdown = _usage_payload_breakdown(usage or {})
+                route = (usage or {}).get("_fallback_route")
+                if endpoint == "context_compaction":
+                    route = (run.capability_snapshot or {}).get("summary_route")
+                usage_rates.record_run(
+                    session, run, usage_rates.SUCCESS, model=(route or {}).get("model_name"),
+                    source=_call_source(run, endpoint), input_tokens=breakdown.input_tokens,
+                    cached_input_tokens=breakdown.cache_read_input_tokens, output_tokens=breakdown.output_tokens,
+                )
+                return
+            records = [record for record in (result or {}).get("usage") or () if record.get("source") == "advisor"]
+            if records:
+                quantity = {record["kind"]: int(record["quantity"]) for record in records}
+                usage_rates.record_run(
+                    session, run, usage_rates.SUCCESS, model=records[0].get("model_name"),
+                    input_tokens=records[0].get("prompt_tokens") or 0,
+                    cached_input_tokens=quantity.get("advisor_cache_read_tokens", 0),
+                    output_tokens=quantity.get("advisor_output_tokens", 0),
+                )
+        except Exception:
+            logger.warning("usage rate not recorded run_id=%s", _safe_log_token(run.id), exc_info=True)
+
     async def _start(
         self,
         *,
@@ -1710,6 +1792,7 @@ class _DurableExecutionHooks:
                 }
             if segment.status == "provider_started":
                 fail_unresolved_segment(segment, error_code="provider_result_unknown")
+                self._count_failed(session, run, endpoint)
                 if self.requires_credit_reservation:
                     await budgets.settle_call_credit(
                         session, run=run, root=root, quota=quota, segment=segment, actual=None
@@ -1823,6 +1906,7 @@ class _DurableExecutionHooks:
                     actual=self._actual_credit(run, endpoint, usage_payload, result_payload),
                 )
             complete_segment_io(segment, result_payload=result_payload, usage_payload=usage_payload)
+            self._count_completed(session, run, endpoint, usage_payload, result_payload)
             if journal_completed is not None:
                 event_type, payload = journal_completed
                 event = await append_event(session, run, _event(run, event_type, payload))
@@ -1846,6 +1930,7 @@ class _DurableExecutionHooks:
         turn_ordinal: int,
         call_id: str | None = None,
         original_error: str | None = None,
+        error: BaseException | None = None,
     ) -> dict[str, Any]:
         factory = _factory()
         async with factory() as session, session.begin():
@@ -1871,6 +1956,7 @@ class _DurableExecutionHooks:
                     error_code=original_error or "provider_result_unknown",
                     fallback_exhausted=original_error is not None,
                 )
+                self._count_failed(session, run, endpoint, error)
                 if self.requires_credit_reservation:
                     await budgets.settle_call_credit(
                         session, run=run, root=root, quota=quota, segment=segment, actual=None
@@ -1957,18 +2043,20 @@ class _DurableExecutionHooks:
             _require_owned_running_lease(run, self.owner)
             snapshot = run.capability_snapshot or {}
             tier = snapshot.get("fallback_tier")
-            if tier is None or run.cancel_requested_at is not None:
+            # Without a tier only a rate limit is decided here: it is known not to have run and has its own code.
+            if run.cancel_requested_at is not None or (tier is None and reason != "rate_limited"):
                 return None
             payload = _payload(run)
             current = replacement["route"] if replacement is not None else snapshot
             tried = set(replacement["tried"] if replacement is not None else ())
-            tried.add(current["model_id"])
-            original_error = (
-                replacement["original_error"]
-                if replacement is not None
-                else _safe_error_code(getattr(error, "code", None), fallback="provider_failed")
-            )
-            if reason is not None:
+            tried.add(current.get("model_id"))
+            if replacement is not None:
+                original_error = replacement["original_error"]
+            elif reason == "rate_limited":
+                original_error = limits.PROVIDER_RATE_LIMITED
+            else:
+                original_error = _safe_error_code(getattr(error, "code", None), fallback="provider_failed")
+            if tier is not None and reason is not None:
                 routes = await ps.resolve_fallback_models(
                     tier,
                     exclude=tried,
@@ -2017,6 +2105,8 @@ class _DurableExecutionHooks:
             segment = await session.get(ChatRunSegment, (self.run_id, segment_id), with_for_update=True)
             if segment is None or segment.status != "provider_started":
                 raise DurableRunError("fallback source is not the active provider attempt")
+            self._count_failed(session, locked, segment.endpoint, error,
+                               model=current.get("model_name") if replacement is not None else None)
             if candidate is None:
                 fail_unresolved_segment(segment, error_code=original_error, fallback_exhausted=True)
             else:
@@ -3541,7 +3631,7 @@ async def execute_queued_run(run_id: str, *, owner: str, registration_id: str) -
             message_id=message_id,
             owner=owner,
             error_code=getattr(exc, "code", "quota_exceeded"),
-            safe_message="credit quota is exhausted",
+            safe_message=exc.public_message or "credit quota is exhausted",
         )
     except DurableRunProtocolMismatch:
         await _finish(
@@ -3597,6 +3687,8 @@ async def execute_queued_run(run_id: str, *, owner: str, registration_id: str) -
             status, error_code, safe_message = "failed", "persistence_failed", "chat run persistence failed"
         elif isinstance(exc, _ModelFallbackExhausted):
             status, error_code, safe_message = "failed", str(exc), "chat provider failed"
+            if error_code == limits.PROVIDER_RATE_LIMITED:
+                safe_message = limits.provider_refusal_message(None)
         else:
             status, error_code, safe_message = "failed", "provider_failed", "chat provider failed"
         await _finish(
