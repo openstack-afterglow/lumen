@@ -23,6 +23,7 @@ async def _calling_key(principal: Principal = Depends(get_principal)) -> Princip
 
 @router.get("/limits", openapi_extra={"security": [{"APIKeyBearer": []}, {"XApiKey": []}]})
 async def get_key_limits(principal: Principal = Depends(_calling_key)):
+    """The calling key's credit limits, current rates and the provider's last reported limits; costs nothing."""
     try:
         return JSONResponse(await limits_view.key_limits_view(principal), headers=_NO_STORE)
     except ChatStorageUnavailable:

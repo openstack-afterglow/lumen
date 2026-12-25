@@ -23,6 +23,7 @@
 | DELETE | `/v1/files/{file_id}` | Delete File | API key (Bearer), API key (x-api-key) | `compat:files:write` | — | 200 | `delete_file_v1_files__file_id__delete` |
 | GET | `/v1/files/{file_id}` | Get File | API key (Bearer), API key (x-api-key) | `compat:files:read` | — | 200 | `get_file_v1_files__file_id__get` |
 | GET | `/v1/files/{file_id}/content` | File Content | API key (Bearer), API key (x-api-key) | `compat:files:read` | — | 200 | `file_content_v1_files__file_id__content_get` |
+| GET | `/v1/limits` | Get Key Limits | API key (Bearer), API key (x-api-key) | — | — | 200 | `get_key_limits_v1_limits_get` |
 | POST | `/v1/messages` | Messages | API key (Bearer), API key (x-api-key) | `compat:completions:write` | [AnthropicMessagesRequest](schemas.md#anthropicmessagesrequest) | 200 | `messages_v1_messages_post` |
 | POST | `/v1/messages/count_tokens` | Count Tokens | API key (Bearer), API key (x-api-key) | `compat:completions:write` | [AnthropicCountTokensRequest](schemas.md#anthropiccounttokensrequest) | 200 | `count_tokens_v1_messages_count_tokens_post` |
 | GET | `/v1/models` | List Models | API key (Bearer), API key (x-api-key) | `models:read` | — | 200 | `list_models_v1_models_get` |

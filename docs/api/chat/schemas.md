@@ -362,6 +362,14 @@ Read-only context admission input, including an optional unsaved draft.
 | `input` | array of string | yes | — | Input (max 16 items) |
 | `dimensions` | integer \| null | no | — | Dimensions |
 
+### ErrorDetailResponse
+
+Native error body whose ``detail`` is a message string. Used for OpenAPI documentation.
+
+| Field | Type | Required | Default | Notes |
+| --- | --- | --- | --- | --- |
+| `detail` | string | yes | — | Detail |
+
 ### FilePart
 
 | Field | Type | Required | Default | Notes |

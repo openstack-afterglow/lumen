@@ -22,5 +22,6 @@
 | PATCH | `/v1/domain-pool` | Set Domain Limit | Keystone (X-Auth-Token), Keystone (Bearer), API key (Bearer), API key (x-api-key) | — | [ManagerPatch](schemas.md#managerpatch) | 200 | `set_domain_limit_v1_domain_pool_patch` |
 | GET | `/v1/usage` | Get Chat Usage | Keystone (X-Auth-Token), Keystone (Bearer), API key (Bearer), API key (x-api-key) | `usage:read` | — | 200 | `get_chat_usage_v1_usage_get` |
 | GET | `/v1/usage/keys` | Get Usage Keys | Keystone (X-Auth-Token), Keystone (Bearer), API key (Bearer), API key (x-api-key) | `usage:read` | — | 200 | `get_usage_keys_v1_usage_keys_get` |
+| GET | `/v1/usage/rates` | Get Usage Rates | Keystone (X-Auth-Token), Keystone (Bearer), API key (Bearer), API key (x-api-key) | `usage:read` | — | 200 | `get_usage_rates_v1_usage_rates_get` |
 | GET | `/v1/usage/records` | Get Usage Records | Keystone (X-Auth-Token), Keystone (Bearer), API key (Bearer), API key (x-api-key) | `usage:read` | — | 200 | `get_usage_records_v1_usage_records_get` |
 | GET | `/v1/usage/timeseries` | Get Usage Timeseries | Keystone (X-Auth-Token), Keystone (Bearer), API key (Bearer), API key (x-api-key) | `usage:read` | — | 200 | `get_usage_timeseries_v1_usage_timeseries_get` |
