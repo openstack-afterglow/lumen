@@ -143,6 +143,9 @@ async def _service_lifespan(app: FastAPI):
         await registry.close()
     except Exception:
         logger.error("plugin shutdown failed")
+    from lumen.services import usage_rates
+
+    await usage_rates.flush()
     await close_cache()
     await close_db()
     logger.info("api stopped")
@@ -206,6 +209,9 @@ _ANTHROPIC_MESSAGE_PATHS = frozenset(
         "/v1/claude-gateway/v1/messages/count_tokens",
     }
 )
+
+
+app.add_exception_handler(LimitRefused, limit_refused_handler)
 
 
 @app.exception_handler(RequestValidationError)

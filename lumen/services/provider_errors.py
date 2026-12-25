@@ -11,6 +11,8 @@ class ProviderError(Exception):
     status_code = 502
     known_rejection = False
     code = "provider_error"
+    # Whole seconds the upstream asked for, already bounded; never its header text.
+    retry_after: int | None = None
 
     def __init__(
         self, message: str | None = None, model: str | None = None,

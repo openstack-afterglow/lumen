@@ -18,11 +18,12 @@ import asyncio
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import suppress
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from decimal import ROUND_CEILING, Decimal
+from functools import wraps
 from typing import Any, Literal, NoReturn
 
 import anyio
@@ -32,17 +33,25 @@ from lumen.models.billing import Payer
 from lumen.services import (
     context_manager,
     credit,
+    limits,
     native_compaction,
     openai_tool_policy,
     provider_client,
     provider_metadata,
     request_bounds,
     stateless_credit,
+    usage_rates,
 )
 from lumen.services.api_key_store import ApiKeyAuthorityUnavailable, ApiKeyForbidden
 from lumen.services.capabilities import reasoning_can_be_disabled
 from lumen.services.inference_authority import authorize_new_io, completion_scopes, model_required_scopes
-from lumen.services.provider_errors import BadRequestError, OpenAIServiceTierMismatch, OpenAIUsageInvalid, ProviderError
+from lumen.services.provider_errors import (
+    BadRequestError,
+    OpenAIServiceTierMismatch,
+    OpenAIUsageInvalid,
+    ProviderError,
+    RateLimitError,
+)
 from lumen.services.providers import errors
 from lumen.services.providers import routing as ps
 from lumen.services.providers.pricing import frozen_token_pricing
@@ -69,11 +78,53 @@ def select_api_provider(body_provider: str | None, header_provider: str | None) 
 class CompletionError(Exception):
     """포맷 무관 완료 오류 — 엔드포인트가 status_code 로 매핑."""
 
-    def __init__(self, status_code: int, message: str, *, code: str | None = None):
+    def __init__(self, status_code: int, message: str, *, code: str | None = None, retry_after: int | None = None):
         self.status_code = status_code
         self.message = message
         self.code = code
+        self.retry_after = retry_after
         super().__init__(message)
+
+    @property
+    def headers(self) -> dict[str, str]:
+        """Which side refused the call, on limit refusals only."""
+        return limits.refusal_headers(self.code, self.retry_after)
+
+
+def _metered(function):
+    """Count a stateless call that ends without a settled ledger row, exactly once; settlement counts the others."""
+    @wraps(function)
+    async def call(*, resolved: dict, user_id: str, project_id: str, api_key_id: int | None,
+                   payer: Payer | None = None, **options):
+        def failed(outcome: str) -> None:
+            usage_rates.record(outcome, user_id=user_id, project_id=project_id, api_key_id=api_key_id, payer=payer,
+                               model=resolved.get("model_name"), source="api")
+
+        try:
+            result = await function(resolved=resolved, user_id=user_id, project_id=project_id,
+                                    api_key_id=api_key_id, payer=payer, **options)
+        except Exception as exc:
+            refused = isinstance(exc.__cause__, credit.QuotaExceeded)
+            failed(usage_rates.LUMEN_LIMITED if refused else usage_rates.outcome_of(getattr(exc, "code", None)))
+            raise
+        if isinstance(result, _ProviderEvents):
+            result.on_failure = failed
+        return result
+
+    return call
+
+
+def quota_refusal(exc: credit.QuotaExceeded) -> CompletionError:
+    return CompletionError(429, exc.public_message, code=getattr(exc, "code", None))
+
+
+def provider_refusal(exc: BaseException) -> CompletionError | None:
+    """The caller's 429 for an upstream rate limit, or ``None`` for any other provider failure."""
+    if not (isinstance(exc, RateLimitError)
+            or isinstance(exc, errors.ProviderSubscriptionError) and exc.code == "subscription_rate_limited"):
+        return None
+    return CompletionError(429, limits.provider_refusal_message(exc.retry_after),
+                           code=limits.PROVIDER_RATE_LIMITED, retry_after=exc.retry_after)
 
 
 async def _authorize_completion(user_id: str, project_id: str, api_key_id: int | None, request: dict, resolved: dict) -> None:
@@ -125,12 +176,15 @@ async def resolve_api(model: str, *, provider: str | None = None, operation: str
     return resolved
 
 
-async def precheck(user_id: str, project_id: str, api_key_id: int | None = None, *, payer: Payer | None = None) -> None:
+async def precheck(user_id: str, project_id: str, api_key_id: int | None = None, *, payer: Payer | None = None,
+                   model: str | None = None) -> None:
     """쿼터 fail-closed. 초과 429, 저장소 장애 503."""
     try:
         await credit.precheck(user_id, project_id, api_key_id=api_key_id, payer=payer)
     except credit.QuotaExceeded as exc:
-        raise CompletionError(429, str(exc), code=getattr(exc, "code", None)) from exc
+        usage_rates.record(usage_rates.LUMEN_LIMITED, user_id=user_id, project_id=project_id, api_key_id=api_key_id,
+                           payer=payer, model=model, source="api")
+        raise quota_refusal(exc) from exc
     except credit.ChatStorageUnavailable as exc:
         raise CompletionError(503, "일시적으로 사용할 수 없습니다") from exc
 
@@ -320,6 +374,7 @@ class _OnlineReservation:
     dispatched: bool = False
     settled: bool = False
     settling: bool = False
+    billed: bool = False
 
     async def aclose(self) -> None:
         if not self.settled:
@@ -400,7 +455,7 @@ async def _reserve_online(
             payer=payer,
         )
     except credit.QuotaExceeded as exc:
-        raise CompletionError(429, str(exc), code=getattr(exc, "code", None)) from exc
+        raise quota_refusal(exc) from exc
     except credit.ChatStorageUnavailable as exc:
         raise CompletionError(503, "Credit reservation unavailable.") from exc
     return hold
@@ -624,7 +679,7 @@ async def _bill(
         if hold is not None:
             hold.settling = False
     if hold is not None:
-        hold.settled = True
+        hold.settled = hold.billed = True
     return pt, ct, credited
 
 
@@ -734,6 +789,7 @@ async def invoke_chat_once(
     )
 
 
+@_metered
 @receipt_owner
 async def complete_once(
     *,
@@ -782,11 +838,13 @@ async def complete_once(
         )
     except errors.ProviderSubscriptionError as exc:
         _provider_rejected(hold, exc)
-        raise CompletionError(exc.status_code, exc.message) from None
+        raise provider_refusal(exc) or CompletionError(exc.status_code, exc.message) from None
     except (OpenAIServiceTierMismatch, OpenAIUsageInvalid) as exc:
         raise _unknown_provider_result(exc) from None
     except ProviderError as exc:
         _provider_rejected(hold, exc)
+        if (refusal := provider_refusal(exc)) is not None:
+            raise refusal from None
         raise
     finally:
         if hold is not None:
@@ -804,6 +862,7 @@ async def complete_once(
     }
 
 
+@_metered
 async def complete_stream(
     *,
     resolved: dict,
@@ -837,7 +896,26 @@ async def complete_stream(
         api_key_id=api_key_id, max_tokens=max_output, temperature=temperature,
         tools=tools, tool_choice=tool_choice, options=options, hold=hold,
     )
-    return _ProviderEvents(events, None, hold) if hold is not None else events
+    stream = _ProviderEvents(events, None, hold)
+    # Open the provider before HTTP 200, so an upstream rate limit is still a status and not a stream event.
+    try:
+        first = await anext(stream)
+    except BaseException:
+        await stream.aclose()
+        raise
+    if first.get("code") == limits.PROVIDER_RATE_LIMITED:
+        await stream.aclose()
+        raise CompletionError(429, first["message"], code=first["code"], retry_after=first["retry_after"])
+    if first["type"] != "opened":
+        stream.push_back(first)
+    return stream
+
+
+def _stream_refusal(exc: BaseException) -> dict | None:
+    refusal = provider_refusal(exc)
+    return None if refusal is None else {
+        "type": "error", "code": refusal.code, "message": refusal.message, "retry_after": refusal.retry_after,
+    }
 
 
 @receipt_owner
@@ -858,6 +936,7 @@ async def _complete_stream(
     """스트리밍 완료 — 정규화 델타 yield 후 최종 done. 종료 시 과금(정확히 1회).
 
     yield 형태:
+      {"type":"opened"}  the provider accepted the call; consumed by ``complete_stream``
       {"type":"delta", "content":str, "reasoning":str, "tool_calls":list|None, "finish_reason":str|None}
       {"type":"done", "prompt_tokens":int, "completion_tokens":int, "finish_reason":str, "credited_cost":float}
       {"type":"error", "message":str}
@@ -890,6 +969,7 @@ async def _complete_stream(
                 reasoning_effort=_reasoning_effort(options.get("reasoning_effort"), resolved),
                 provider_auth=resolved.get("provider_auth"),
             )
+            yield {"type": "opened"}
             async for chunk in gen:
                 if _official_openai(resolved) and isinstance(chunk, dict):
                     provider_client.check_openai_tier(chunk)
@@ -920,14 +1000,16 @@ async def _complete_stream(
         except errors.ProviderSubscriptionError as exc:
             _provider_rejected(hold, exc)
             logger.warning("API 구독 스트리밍 실패 model=%s code=%s", resolved.get("model_name"), exc.code)
-            yield {"type": "error", "code": exc.code, "message": exc.message}
+            yield _stream_refusal(exc) or {"type": "error", "code": exc.code, "message": exc.message}
             return
         except ProviderError as exc:
             _provider_rejected(hold, exc)
             if isinstance(exc, (OpenAIServiceTierMismatch, OpenAIUsageInvalid)):
                 # The HTTP consumer closes immediately after receiving the error.
                 text_parts.clear()
-            if hold is not None and hold.dispatched:
+            if (refusal := _stream_refusal(exc)) is not None:
+                yield refusal
+            elif hold is not None and hold.dispatched:
                 yield {"type": "error", "code": "provider_result_unknown", "message": exc.code}
             else:
                 yield {"type": "error", "message": "생성 중 오류가 발생했습니다"}
@@ -1012,8 +1094,16 @@ class _ProviderEvents:
         self._provider_stream = provider_stream
         self._hold = hold
         self._pending: asyncio.Task | None = None
+        self._pushed: dict | None = None
         self._ended = False
         self._closed = False
+        # Set once the caller owns the stream; called at most once, and never for a billed call.
+        self.on_failure: Callable[[str], None] | None = None
+
+    def _failed(self, outcome: str) -> None:
+        report, self.on_failure = self.on_failure, None
+        if report is not None and not (self._hold is not None and self._hold.billed):
+            report(outcome)
 
     @property
     def owns_disconnect_drain(self) -> bool:
@@ -1022,12 +1112,25 @@ class _ProviderEvents:
     def __aiter__(self) -> _ProviderEvents:
         return self
 
+    def push_back(self, event: dict) -> None:
+        self._pushed = event
+
     async def __anext__(self) -> dict:
         if self._closed or self._ended:
             raise StopAsyncIteration
-        if self._hold is None:
-            return await anext(self._events)
-        return await self._next_held()
+        if self._pushed is not None:
+            event, self._pushed = self._pushed, None
+        else:
+            try:
+                event = await (anext(self._events) if self._hold is None else self._next_held())
+            except StopAsyncIteration:
+                raise
+            except Exception as exc:
+                self._failed(usage_rates.outcome_of(getattr(exc, "code", None)))
+                raise
+        if event.get("type") == "error":
+            self._failed(usage_rates.outcome_of(event.get("code")))
+        return event
 
     async def _next_held(self) -> dict:
         # Client cancellation must not be injected into an active provider read.
@@ -1074,7 +1177,11 @@ class _ProviderEvents:
                         await _close_provider_stream(self._provider_stream)
                     finally:
                         if self._hold is not None:
+                            abandoned = self._hold.dispatched and not self._hold.billed
                             await self._hold.aclose()
+                            if abandoned:
+                                # The client left and the provider's result stayed unknown.
+                                self._failed(usage_rates.ERROR)
 
 
 def _native_dict(value: Any) -> dict:
@@ -1230,6 +1337,8 @@ def _raise_responses_error(exc: Exception, resolved: dict, hold: _OnlineReservat
         raise exc
     if hold is not None and hold.dispatched and isinstance(exc, (OpenAIServiceTierMismatch, OpenAIUsageInvalid)):
         raise _unknown_provider_result(exc) from None
+    if (refusal := provider_refusal(exc)) is not None:
+        raise refusal from None
     if isinstance(exc, errors.ProviderSubscriptionError):
         raise CompletionError(exc.status_code, exc.message) from None
     if isinstance(exc, BadRequestError):
@@ -1239,6 +1348,7 @@ def _raise_responses_error(exc: Exception, resolved: dict, hold: _OnlineReservat
     raise CompletionError(502, "upstream model error") from exc
 
 
+@_metered
 @receipt_owner
 async def complete_responses(
     *,
@@ -1390,6 +1500,7 @@ async def complete_responses(
     return _ProviderEvents(events(), response, hold)
 
 
+@_metered
 @receipt_owner
 async def complete_anthropic(
     *,
@@ -1430,13 +1541,15 @@ async def complete_anthropic(
         _provider_rejected(hold, exc)
         if hold is not None:
             await hold.aclose()
-        raise CompletionError(exc.status_code, exc.message) from None
+        raise provider_refusal(exc) or CompletionError(exc.status_code, exc.message) from None
     except BaseException as exc:
         _provider_rejected(hold, exc)
         if hold is not None:
             await hold.aclose()
         if not isinstance(exc, Exception):
             raise
+        if (refusal := provider_refusal(exc)) is not None:
+            raise refusal from None
         logger.warning("Anthropic upstream request failed model=%s", resolved.get("model_name"), exc_info=True)
         raise CompletionError(502, "upstream model error") from exc
 
@@ -1473,6 +1586,8 @@ async def complete_anthropic(
             _provider_rejected(hold, exc)
             if hold is not None:
                 await hold.aclose()
+        if (refusal := provider_refusal(exc)) is not None:
+            raise refusal from None
         if isinstance(exc, errors.ProviderSubscriptionError):
             raise CompletionError(exc.status_code, exc.message) from None
         if not isinstance(exc, Exception):
@@ -1603,6 +1718,7 @@ async def _bill_gemini(
     )
 
 
+@_metered
 @receipt_owner
 async def complete_gemini(
     *, resolved: dict, payload: dict, messages: list[dict], max_tokens: int, stream: bool,
@@ -1638,6 +1754,8 @@ async def complete_gemini(
             _provider_rejected(hold, exc)
         if hold is not None:
             await hold.aclose()
+        if (refusal := provider_refusal(exc)) is not None:
+            raise refusal from None
         raise
     finally:
         if not stream and hold is not None:
@@ -1707,7 +1825,7 @@ async def count_anthropic_tokens(
     except Exception as exc:
         raise CompletionError(503, "token_count_unavailable") from exc
     if response.status_code == 429:
-        raise CompletionError(429, "rate_limited")
+        raise CompletionError(429, limits.provider_refusal_message(None), code=limits.PROVIDER_RATE_LIMITED)
     if response.status_code >= 500:
         raise CompletionError(503, "token_count_unavailable")
     if response.status_code >= 400:

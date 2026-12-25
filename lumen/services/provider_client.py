@@ -13,7 +13,9 @@ from typing import Any
 
 import httpx
 
+from lumen.services import provider_limits
 from lumen.services.bifrost_runtime import BifrostRuntimeError, get_bifrost_runtime
+from lumen.services.limits import retry_after_seconds
 from lumen.services.provider_errors import (
     APIConnectionError,
     AuthenticationError,
@@ -146,7 +148,9 @@ def _subscription_error(error: ProviderError) -> ProviderSubscriptionError:
     if error.status_code in {401, 403}:
         return ProviderSubscriptionError("subscription_auth_required", 502)
     if error.status_code == 429:
-        return ProviderSubscriptionError("subscription_rate_limited", 429)
+        limited = ProviderSubscriptionError("subscription_rate_limited", 429)
+        limited.retry_after = error.retry_after
+        return limited
     if error.status_code >= 500:
         return ProviderSubscriptionError(
             "subscription_upstream_unavailable", 503,
@@ -350,6 +354,8 @@ async def _execute(
             record_dispatch(provider_auth, endpoint=response.headers.get("X-Lumen-Upstream-Endpoint"),
                             model=body.get("model"), operation="chat" if protocol == "gemini_generate" else protocol,
                             status_code=int(upstream_status) if upstream_status.isdecimal() else None)
+        provider_limits.observe(response.headers, provider=provider, model=str(body.get("model") or ""),
+                                account=provider_auth, limited=response.status_code == 429)
         if response.status_code >= 300:
             # Only a runtime-attested upstream rejection may fence a credential
             # or become a known durable rejection. A local runtime 401 is not
@@ -374,7 +380,11 @@ async def _execute(
                 raise ProviderProtocolError()
             if response.status_code in {401, 403}:
                 await _mark_rejected(provider_auth, fingerprint)
-            raise error_for_status(response.status_code)
+            rejection = error_for_status(response.status_code)
+            if response.status_code == 429:
+                seconds = response.headers.get("X-Lumen-Upstream-Retry-After", "")
+                rejection.retry_after = retry_after_seconds(int(seconds)) if seconds.isdecimal() else None
+            raise rejection
         if body.get("stream"):
             if "text/event-stream" not in response.headers.get("content-type", ""):
                 raise ProviderProtocolError()

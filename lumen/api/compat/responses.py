@@ -14,18 +14,21 @@ from lumen.models.api_requests import ResponsesRequest
 from lumen.services import completion_api as core
 from lumen.services.inference_authority import HOSTED_TOOL_CODE, completion_scopes, hosted_tool_message, hosted_tools
 from lumen.services.infrastructure.api_load import admit_sse, register_sse_resource
+from lumen.services.limits import PROVIDER_RATE_LIMITED, refusal_headers
 
 from .streaming import events_with_ping
 
 router = APIRouter()
 
 
-def responses_error(status_code: int, message: str, *, code: str | None = None) -> JSONResponse:
-    error_type = "invalid_request_error" if status_code < 500 else "api_error"
+def responses_error(status_code: int, message: str, *, code: str | None = None,
+                    retry_after: int | None = None) -> JSONResponse:
+    error_type = ("rate_limit_error" if code == PROVIDER_RATE_LIMITED
+                  else "invalid_request_error" if status_code < 500 else "api_error")
     return JSONResponse(
         status_code=status_code,
         content={"error": {"message": message, "type": error_type, "code": code}},
-        headers={"Cache-Control": "no-store"},
+        headers={"Cache-Control": "no-store", **refusal_headers(code, retry_after)},
     )
 
 
@@ -61,7 +64,7 @@ async def responses(
         provider = core.select_api_provider(body.provider, x_lumen_provider)
         resolved = await core.resolve_api(body.model, provider=provider, operation="responses")
         await core.precheck(token_info["user_id"], token_info["project_id"], api_key_id=token_info.get("api_key_id"),
-                            payer=token_info.get("payer"))
+                            payer=token_info.get("payer"), model=resolved["model_name"])
         options = body.model_dump(
             exclude={
                 "model",
@@ -87,7 +90,7 @@ async def responses(
             options=options,
         )
     except core.CompletionError as exc:
-        return responses_error(exc.status_code, exc.message, code=exc.code)
+        return responses_error(exc.status_code, exc.message, code=exc.code, retry_after=exc.retry_after)
 
     if not body.stream:
         return JSONResponse(content=result)

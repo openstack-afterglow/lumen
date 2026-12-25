@@ -11,18 +11,20 @@ import anyio
 
 from lumen.config import get_settings
 from lumen.models.billing import Payer
-from lumen.services import credit, provider_client, provider_metadata, stateless_credit
+from lumen.services import credit, limits, provider_client, provider_metadata, stateless_credit, usage_rates
 from lumen.services.api_key_store import ApiKeyAuthorityUnavailable, ApiKeyForbidden
 from lumen.services.inference_authority import authorize_new_io
-from lumen.services.provider_errors import ProviderError
+from lumen.services.provider_errors import ProviderError, RateLimitError
 from lumen.services.providers import errors, routing
 from lumen.services.usage_breakdown import UsageBreakdown
 
 
 class EmbeddingError(Exception):
-    def __init__(self, status_code: int, message: str):
+    def __init__(self, status_code: int, message: str, *, code: str | None = None, retry_after: int | None = None):
         self.status_code = status_code
         self.message = message
+        self.code = code
+        self.retry_after = retry_after
         super().__init__(message)
 
 
@@ -107,6 +109,7 @@ def _limits(route: dict, inputs: list[str], dimensions: int | None) -> tuple[int
     return expected or 0, supports_dimensions
 
 
+@usage_rates.metered
 async def embed(
     *, route: dict, inputs: list[str], user_id: str, project_id: str, api_key_id: int | None,
     required_scopes: tuple[str, ...], dimensions: int | None = None,
@@ -193,7 +196,7 @@ async def embed(
         except Exception as exc:
             raise EmbeddingError(503, "embedding usage settlement unavailable") from exc
     except credit.QuotaExceeded as exc:
-        raise EmbeddingError(429, str(exc)) from exc
+        raise EmbeddingError(429, exc.public_message, code=getattr(exc, "code", None)) from exc
     except credit.ChatStorageUnavailable as exc:
         raise EmbeddingError(503, "embedding service unavailable") from exc
     except EmbeddingError:
@@ -207,6 +210,9 @@ async def embed(
         raise EmbeddingError(exc.status_code, "embedding protocol unsupported") from None
     except ProviderError as exc:
         dispatched = not exc.known_rejection
+        if isinstance(exc, RateLimitError):
+            raise EmbeddingError(429, limits.provider_refusal_message(exc.retry_after),
+                                 code=limits.PROVIDER_RATE_LIMITED, retry_after=exc.retry_after) from None
         raise EmbeddingError(502, "upstream embedding error") from exc
     except Exception as exc:
         raise EmbeddingError(502, "upstream embedding error") from exc

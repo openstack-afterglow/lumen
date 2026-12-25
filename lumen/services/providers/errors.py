@@ -82,5 +82,6 @@ class ProviderSubscriptionError(RuntimeError):
         self.code = code
         self.status_code = status_code
         self.fallback_eligible = fallback_eligible
+        self.retry_after: int | None = None
         self.message = _SUBSCRIPTION_MESSAGES[code]
         super().__init__(self.message)

@@ -12,7 +12,7 @@ import httpx
 from lumen.config import get_settings
 from lumen.models.billing import Payer
 from lumen.models.gemini_decision_contracts import CONTEXT_TOKENS, GeminiDecisionRequest
-from lumen.services import decisions, provider_metadata, stateless_credit
+from lumen.services import decisions, provider_metadata, stateless_credit, usage_rates
 from lumen.services.durable_runs.api_completion import _REJECTION_STATUSES
 from lumen.services.providers.credentials import resolve_route_api_key
 from lumen.services.usage_breakdown import UsageBreakdown
@@ -214,6 +214,7 @@ async def transport(route: dict, body: GeminiDecisionRequest, *, on_dispatch: Ca
     return result
 
 
+@usage_rates.metered
 async def decide(*, route: dict, body: GeminiDecisionRequest, user_id: str, project_id: str,
                  api_key_id: int | None, required_scopes: tuple[str, ...], source: str = "api",
                  payer: Payer | None = None) -> dict:

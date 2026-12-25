@@ -5,6 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field, StrictStr
 
+from lumen.api.refusals import LimitRefused
 from lumen.auth import Principal, require_scopes
 from lumen.services import embeddings
 from lumen.services.providers import errors, routing
@@ -34,7 +35,7 @@ async def create_embeddings(body: EmbedRequest,
             dimensions=body.dimensions,
         )
     except embeddings.EmbeddingError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
+        raise LimitRefused(exc.status_code, exc.message, code=exc.code, retry_after=exc.retry_after) from exc
     except errors.ChatStorageUnavailable as exc:
         raise HTTPException(status_code=503, detail="embedding model configuration unavailable") from exc
     vector_dimensions = len(result["embeddings"][0]["embedding"])

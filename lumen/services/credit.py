@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import ROUND_CEILING, ROUND_HALF_EVEN, Decimal, InvalidOperation
 from typing import Any, NamedTuple
@@ -23,11 +24,12 @@ from lumen.config import get_settings
 from lumen.db import get_session_factory, is_db_available, mark_db_unhealthy
 from lumen.models.billing import DomainCreditLedger, Payer
 from lumen.models.chat_db import ChatApiKey, ChatProviderUsage, ChatQuotaPolicy, ChatUsageLog, UserWallet
-from lumen.services import domain_credit, quota_policy
+from lumen.services import domain_credit, quota_policy, usage_rates
 from lumen.services.api_key_store import calculate_effective_limit
+from lumen.services.limits import DOMAIN_CREDIT_INSUFFICIENT, LimitStatus, refusal_message
 from lumen.services.provider_metadata import UsageCost
 from lumen.services.providers.credentials import execution_identity
-from lumen.services.quota_periods import month_start, week_start
+from lumen.services.quota_periods import month_start, next_month_start, next_week_start, week_start
 from lumen.services.usage_breakdown import UsageBreakdown, modality_token_charges
 
 logger = logging.getLogger(__name__)
@@ -42,10 +44,25 @@ class ChatStorageUnavailable(RuntimeError):
 
 
 class QuotaExceeded(RuntimeError):
-    """월 쿼터 초과 — 402."""
+    """A Lumen usage limit refused the call: 402 native, 429 on compatibility routes.
+
+    ``status`` holds the numbers the check compared; ``code`` exists only when the limit is known.
+    """
+
+    def __init__(self, message: str = "", *, status: LimitStatus | None = None, requested: Decimal | None = None):
+        super().__init__(message)
+        self.status = status
+        self.requested = requested
+        if status is not None:
+            self.code = f"{status.kind}_limit"
+
+    @property
+    def public_message(self) -> str:
+        return refusal_message(getattr(self, "code", None), self.status, requested=self.requested) or str(self)
+
 
 class DomainCreditInsufficient(QuotaExceeded):
-    code = "domain_credit_insufficient"
+    code = DOMAIN_CREDIT_INSUFFICIENT
 
     def __init__(self):
         super().__init__(self.code)
@@ -512,11 +529,14 @@ async def reserve_call_credit_in_transaction(session, *, user_id: str, project_i
     def exceeded(used, limit):
         return used + bound > limit or (precheck and used >= limit)
 
+    def enforce(status: LimitStatus) -> None:
+        if status.limit is not None and exceeded(status.used + status.reserved, status.limit):
+            raise QuotaExceeded(_REFUSALS[status.kind], status=status, requested=bound)
+
     if payer.domain_id is not None:
         pending = await domain_credit.pending(session, payer.domain_id)
-        limit = domain_credit.effective_limit(account)
-        if (not account.is_active or exceeded(pending, account.balance_credits)
-                or (limit is not None and exceeded(account.monthly_used_credits + pending, limit))):
+        pool = domain_limit_status(account, pending)
+        if not pool.active or exceeded(pool.used + pool.reserved, pool.limit):
             raise DomainCreditInsufficient()
         if api_key_id is None:
             wallet = await session.get(UserWallet, user_id)
@@ -524,13 +544,14 @@ async def reserve_call_credit_in_transaction(session, *, user_id: str, project_i
             if not wallet.is_active:
                 raise QuotaExceeded("비활성 지갑입니다")
             system = await quota_policy.get_system_quota(session, user_id)
-            await _check_actor_monthly(session, user_id, wallet, system.monthly, exceeded)
+            enforce(await actor_monthly_status(session, user_id, wallet, system.monthly))
         else:
             key = await _domain_key(session, api_key_id, payer.domain_id)
             if any(value is not None for value in (key.owner_monthly_credit_limit, key.admin_monthly_credit_limit,
                                                    key.owner_weekly_credit_limit)):
                 key_pending = await domain_credit.pending(session, payer.domain_id, api_key_id=api_key_id)
-                await _check_key_caps(session, key, key_pending, exceeded)
+                for status in await key_limit_statuses(session, key, key_pending):
+                    enforce(status)
         return
 
     wallet = account
@@ -538,12 +559,8 @@ async def reserve_call_credit_in_transaction(session, *, user_id: str, project_i
     if not wallet.is_active:
         raise QuotaExceeded("비활성 지갑입니다")
     system = await quota_policy.get_system_quota(session, user_id)
-    await _check_actor_monthly(session, user_id, wallet, system.monthly, exceeded)
-    if system.weekly > 0:
-        usage = await _ledger_credited_since(session, since=week_start(), user_id=payer.user_id, user_payer_only=True)
-        pending = await domain_credit.pending(session, None, actor_user_id=user_id, user_funded=True)
-        if exceeded(usage + pending, system.weekly):
-            raise QuotaExceeded("주간 사용 한도를 초과했습니다")
+    enforce(await actor_monthly_status(session, user_id, wallet, system.monthly))
+    enforce(await actor_weekly_status(session, user_id, system.weekly))
     if api_key_id is not None:
         key = await session.get(ChatApiKey, api_key_id)
         partitioned_key = project_id == f"lumen:key:{api_key_id}"
@@ -553,21 +570,52 @@ async def reserve_call_credit_in_transaction(session, *, user_id: str, project_i
             raise ChatStorageUnavailable("chat DB 오류")
         key_pending = await domain_credit.pending(session, None, actor_user_id=user_id,
                                                   api_key_id=api_key_id, user_funded=True)
-        await _check_key_caps(session, key, key_pending, exceeded, monthly_default=system.monthly,
-                              weekly_default=system.weekly)
+        for status in await key_limit_statuses(session, key, key_pending, monthly_default=system.monthly,
+                                               weekly_default=system.weekly):
+            enforce(status)
 
 
-async def _check_actor_monthly(session, user_id: str, wallet: UserWallet, limit: Decimal, exceeded) -> None:
+_REFUSALS = {
+    "user_monthly": "월 사용 한도를 초과했습니다",
+    "user_weekly": "주간 사용 한도를 초과했습니다",
+    "api_key_monthly": "API 키 월 사용 한도를 초과했습니다",
+    "api_key_weekly": "API 키 주간 사용 한도를 초과했습니다",
+}
+
+
+def domain_limit_status(pool, pending: Decimal) -> LimitStatus:
+    """The pool's binding ceiling: the monthly limit or what the prepaid balance still covers.
+
+    ``used + limit`` arithmetic on the balance keeps one comparison: a hold fits the balance exactly
+    when ``used + pending + hold <= used + balance``. A balance does not come back at a period end.
+    """
+    monthly = domain_credit.effective_limit(pool)
+    used = pool.monthly_used_credits
+    funded = used + pool.balance_credits
+    bound_by_month = monthly is not None and monthly <= funded
+    return LimitStatus("domain_monthly", used, pending, monthly if bound_by_month else funded,
+                       next_month_start() if bound_by_month else None, active=bool(pool.is_active))
+
+
+async def actor_monthly_status(session, user_id: str, wallet: UserWallet, limit: Decimal) -> LimitStatus:
     """Account for all payer paths under the common actor wallet lock."""
     if limit <= 0:
-        return
+        return LimitStatus("user_monthly", wallet.used_quota_this_month, Decimal(0), None, next_month_start())
     ledger = DomainCreditLedger
     domain_spend = await session.scalar(select(func.coalesce(func.sum(-ledger.amount_credits), 0)).where(
         ledger.actor_user_id == user_id, ledger.kind == "charge", ledger.created_at >= month_start(),
     ))
     pending = await domain_credit.pending(session, None, actor_user_id=user_id)
-    if exceeded(wallet.used_quota_this_month + domain_spend + pending, limit):
-        raise QuotaExceeded("월 사용 한도를 초과했습니다")
+    return LimitStatus("user_monthly", wallet.used_quota_this_month + domain_spend, pending, limit, next_month_start())
+
+
+async def actor_weekly_status(session, user_id: str, limit: Decimal) -> LimitStatus:
+    """The weekly guard covers only what the user's own wallet pays."""
+    if limit <= 0:
+        return LimitStatus("user_weekly", Decimal(0), Decimal(0), None, next_week_start())
+    used = await _ledger_credited_since(session, since=week_start(), user_id=user_id, user_payer_only=True)
+    pending = await domain_credit.pending(session, None, actor_user_id=user_id, user_funded=True)
+    return LimitStatus("user_weekly", used, pending, limit, next_week_start())
 
 
 async def _domain_key(session, api_key_id: int, domain_id: str) -> ChatApiKey:
@@ -578,17 +626,20 @@ async def _domain_key(session, api_key_id: int, domain_id: str) -> ChatApiKey:
     return key
 
 
-async def _check_key_caps(session, key, pending, exceeded, *, monthly_default=Decimal(0), weekly_default=Decimal(0)):
-    monthly = calculate_effective_limit(key.owner_monthly_credit_limit, key.admin_monthly_credit_limit, monthly_default)
-    if monthly is not None:
-        usage = await _ledger_credited_since(session, since=month_start(), api_key_id=key.id, api_only=True)
-        if exceeded(usage + pending, monthly):
-            raise QuotaExceeded("API 키 월 사용 한도를 초과했습니다")
-    weekly = calculate_effective_limit(key.owner_weekly_credit_limit, None, weekly_default)
-    if weekly is not None:
-        usage = await _ledger_credited_since(session, since=week_start(), api_key_id=key.id, api_only=True)
-        if exceeded(usage + pending, weekly):
-            raise QuotaExceeded("API 키 주간 사용 한도를 초과했습니다")
+async def key_limit_statuses(session, key, pending, *, monthly_default=Decimal(0),
+                             weekly_default=Decimal(0)) -> list[LimitStatus]:
+    """The key's finite ceilings, monthly first; an unlimited period has no entry."""
+    statuses = []
+    for kind, limit, since, resets_at in (
+        ("api_key_monthly", calculate_effective_limit(key.owner_monthly_credit_limit, key.admin_monthly_credit_limit,
+                                                      monthly_default), month_start(), next_month_start()),
+        ("api_key_weekly", calculate_effective_limit(key.owner_weekly_credit_limit, None, weekly_default),
+         week_start(), next_week_start()),
+    ):
+        if limit is not None:
+            used = await _ledger_credited_since(session, since=since, api_key_id=key.id, api_only=True)
+            statuses.append(LimitStatus(kind, used, pending, limit, resets_at, api_key_id=key.id))
+    return statuses
 
 
 async def precheck(user_id: str, project_id: str | None = None, api_key_id: int | None = None,
@@ -621,6 +672,9 @@ async def _precheck_user(user_id: str, project_id: str | None, api_key_id: int |
     """Keep the existing advisory wallet check; bounded calls recheck under lock."""
     from lumen.services.durable_runs.budgets import is_lock_conflict, retry_deadlocks
 
+    def refused(status: LimitStatus) -> QuotaExceeded:
+        return QuotaExceeded(_REFUSALS[status.kind], status=status)
+
     async def transaction():
         async with _require_db()() as session, session.begin():
             wallet = await _get_or_create_wallet(session, user_id, project_id)
@@ -629,18 +683,22 @@ async def _precheck_user(user_id: str, project_id: str | None, api_key_id: int |
             if not wallet.is_active:
                 raise QuotaExceeded("비활성 지갑입니다")
             if system.monthly > 0 and wallet.used_quota_this_month >= system.monthly:
-                raise QuotaExceeded("월 사용 한도를 초과했습니다")
+                raise refused(await actor_monthly_status(session, user_id, wallet, system.monthly))
             if system.weekly > 0:
                 used = await _ledger_credited_since(session, since=week_start(), user_id=user_id, user_payer_only=True)
                 if used >= system.weekly:
-                    raise QuotaExceeded("주간 사용 한도를 초과했습니다")
+                    raise refused(await actor_weekly_status(session, user_id, system.weekly))
             if api_key_id is not None:
                 key = await session.get(ChatApiKey, api_key_id)
                 if (key is None or key.owner_user_id != user_id or not key.is_active or key.revoked_at is not None
                         or (project_id not in (None, f"lumen:key:{api_key_id}", key.owner_project_id))):
                     raise ChatStorageUnavailable("chat DB 오류")
-                await _check_key_caps(session, key, Decimal(0), lambda used, limit: used >= limit,
-                                      monthly_default=system.monthly, weekly_default=system.weekly)
+                for status in await key_limit_statuses(session, key, Decimal(0), monthly_default=system.monthly,
+                                                       weekly_default=system.weekly):
+                    if status.blocked:
+                        pending = await domain_credit.pending(session, None, actor_user_id=user_id,
+                                                              api_key_id=api_key_id, user_funded=True)
+                        raise refused(replace(status, reserved=pending))
 
     try:
         await retry_deadlocks(transaction)
@@ -965,11 +1023,13 @@ async def apply_usage_in_transaction(
     usage_components: list[dict[str, Any]] | None = None,
     breakdown: UsageBreakdown | None = None,
     execution_route: dict[str, Any] | None = None,
+    count_rate: bool = True,
 ) -> Decimal:
     """Append usage and wallet delta in the caller's transaction.
 
     ``prompt_tokens`` is total input. ``breakdown`` supplies the cache columns;
-    without it the row records no cache split (all input uncached).
+    without it the row records no cache split (all input uncached). ``count_rate=False`` is for a run whose
+    provider calls were already counted one by one in the usage rates.
     """
     if not event_id or len(event_id) > 64:
         raise ValueError("event_id 값이 올바르지 않습니다")
@@ -1045,6 +1105,12 @@ async def apply_usage_in_transaction(
             .values(used_quota_this_month=UserWallet.used_quota_this_month + credited)
         )
     await session.flush()
+    if count_rate:
+        usage_rates.after_commit(session, lambda: usage_rates.record(
+            usage_rates.SUCCESS, user_id=user_id, project_id=project_id, api_key_id=api_key_id, payer=payer,
+            model=model_name, source=source, input_tokens=int(prompt_tokens), output_tokens=int(completion_tokens),
+            cached_input_tokens=cache_columns.get("cache_read_input_tokens") or 0,
+        ))
     return credited
 
 

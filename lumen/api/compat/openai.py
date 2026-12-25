@@ -31,6 +31,7 @@ from lumen.services.inference_authority import (
     principal_may_use,
 )
 from lumen.services.infrastructure.api_load import admit_sse, register_sse_resource
+from lumen.services.limits import PROVIDER_RATE_LIMITED, refusal_headers
 from lumen.services.providers import errors, routing
 
 from .anthropic import anthropic_error_response
@@ -71,11 +72,14 @@ def openai_error_dict(message: str, type_: str = "invalid_request_error", code: 
 
 
 def openai_error_response(
-    status_code: int, message: str, type_: str | None = None, code: str | None = None
+    status_code: int, message: str, type_: str | None = None, code: str | None = None,
+    retry_after: int | None = None,
 ) -> JSONResponse:
     if type_ is None:
-        type_ = "invalid_request_error" if status_code < 500 else "api_error"
-    return JSONResponse(status_code=status_code, content=openai_error_dict(message, type_=type_, code=code))
+        type_ = ("rate_limit_error" if code == PROVIDER_RATE_LIMITED
+                 else "invalid_request_error" if status_code < 500 else "api_error")
+    return JSONResponse(status_code=status_code, content=openai_error_dict(message, type_=type_, code=code),
+                        headers=refusal_headers(code, retry_after))
 
 
 def _completion_id() -> str:
@@ -299,9 +303,9 @@ async def chat_completions(
 
     try:
         resolved = await core.resolve_api(body.model, provider=selected_provider)
-        await core.precheck(user_id, project_id, api_key_id=api_key_id, payer=token_info.get("payer"))
+        await core.precheck(user_id, project_id, api_key_id=api_key_id, payer=token_info.get("payer"), model=resolved["model_name"])
     except core.CompletionError as exc:
-        return openai_error_response(exc.status_code, exc.message, code=exc.code)
+        return openai_error_response(exc.status_code, exc.message, code=exc.code, retry_after=exc.retry_after)
 
     cmpl_id, created = _completion_id(), int(time.time())
     options = body.provider_options()
@@ -328,7 +332,7 @@ async def chat_completions(
                 options=options,
             )
         except core.CompletionError as exc:
-            return openai_error_response(exc.status_code, exc.message, code=exc.code)
+            return openai_error_response(exc.status_code, exc.message, code=exc.code, retry_after=exc.retry_after)
         except Exception:
             return openai_error_response(502, "업스트림 모델 오류")
         return nonstream_response(result, cmpl_id=cmpl_id, created=created)
@@ -348,7 +352,7 @@ async def chat_completions(
             options=options,
         )
     except core.CompletionError as exc:
-        return openai_error_response(exc.status_code, exc.message, code=exc.code)
+        return openai_error_response(exc.status_code, exc.message, code=exc.code, retry_after=exc.retry_after)
     except Exception:
         return openai_error_response(502, "업스트림 모델 오류")
     register_sse_resource(request, stream)

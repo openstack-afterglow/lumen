@@ -9,6 +9,7 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, Header, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import ConfigDict, Field, model_validator
 
+from lumen.api.refusals import count_refusal, credit_refused
 from lumen.auth import Principal, credential_authority_snapshot, require_scopes
 from lumen.config import get_settings
 from lumen.models.api_requests import NativeMediaModelSelection
@@ -52,7 +53,7 @@ def _error(exc: Exception) -> HTTPException:
     if isinstance(exc, (durable_errors.DurableRunInputError, ProviderValidationError)):
         return HTTPException(status_code=422, detail=str(exc))
     if isinstance(exc, credit.QuotaExceeded):
-        return HTTPException(status_code=402, detail=str(exc))
+        return credit_refused(exc)
     return HTTPException(status_code=503, detail="Realtime session unavailable")
 
 
@@ -90,6 +91,8 @@ async def create_session(
             payer=principal.get("payer"),
             credential_authority=credential_authority_snapshot(principal))
     except (durable_errors.DurableRunError, credit.QuotaExceeded, ProviderValidationError) as exc:
+        if isinstance(exc, credit.QuotaExceeded):
+            count_refusal(principal, payload.model_id)
         raise _error(exc) from exc
 
 
@@ -108,8 +111,8 @@ async def realtime_socket(websocket: WebSocket, session_id: UUID):
         await run_realtime_session(websocket, run_id=str(session_id), token=token)
     except (durable_errors.DurableRunNotFound, durable_errors.DurableRunConflict):
         await websocket.close(code=4404)
-    except credit.DomainCreditInsufficient as exc:
-        await websocket.close(code=4429, reason=exc.code)
+    except credit.QuotaExceeded as exc:
+        await websocket.close(code=4429, reason=getattr(exc, "code", "quota_exceeded"))
     except WebSocketDisconnect:
         pass
     except Exception:

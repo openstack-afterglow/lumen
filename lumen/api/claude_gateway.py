@@ -180,7 +180,7 @@ async def managed_settings(request: Request, _: Principal = Depends(require_gate
             return Response(status_code=304, headers=headers)
         return JSONResponse(payload, headers=headers)
     except core.CompletionError as exc:
-        return anthropic_error_response(exc.status_code, exc.message)
+        return anthropic_error_response(exc.status_code, exc.message, code=exc.code, retry_after=exc.retry_after)
     except gateway.GatewayError as exc:
         return _oauth_error(exc)
 
@@ -200,7 +200,7 @@ async def models(_: Principal = Depends(require_gateway_read)):
             ]
         }
     except core.CompletionError as exc:
-        return anthropic_error_response(exc.status_code, exc.message)
+        return anthropic_error_response(exc.status_code, exc.message, code=exc.code, retry_after=exc.retry_after)
     except gateway.GatewayError as exc:
         return _oauth_error(exc)
 
@@ -226,7 +226,7 @@ async def messages(
         # The server-side principal payer selects the bounded wallet hold; without it the call
         # would fall back to an advisory precheck that parallel requests can overrun.
         await core.precheck(token_info["user_id"], token_info["project_id"], api_key_id=token_info.get("api_key_id"),
-                            payer=token_info.get("payer"))
+                            payer=token_info.get("payer"), model=resolved["model_name"])
         options = body.model_dump(
             exclude={"model", "provider", "messages", "max_tokens", "stream"},
             exclude_none=True,
@@ -246,7 +246,7 @@ async def messages(
             stream=body.stream,
         )
     except core.CompletionError as exc:
-        return anthropic_error_response(exc.status_code, exc.message)
+        return anthropic_error_response(exc.status_code, exc.message, code=exc.code, retry_after=exc.retry_after)
     except gateway.GatewayError as exc:
         return _oauth_error(exc)
 
@@ -292,6 +292,6 @@ async def count_tokens(
             anthropic_headers=anthropic_protocol_headers(request),
         )
     except core.CompletionError as exc:
-        return anthropic_error_response(exc.status_code, exc.message)
+        return anthropic_error_response(exc.status_code, exc.message, code=exc.code, retry_after=exc.retry_after)
     except gateway.GatewayError as exc:
         return _oauth_error(exc)

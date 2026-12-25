@@ -63,6 +63,7 @@ from . import budgets
 from .common import _event, _factory, _fingerprint, _now
 from .errors import DurableRunConflict, DurableRunError, DurableRunInputError, DurableRunProviderResultUnknown
 from .lifecycle import _require_owned_running_lease
+from .media import rejection_message
 
 logger = logging.getLogger(__name__)
 
@@ -542,9 +543,9 @@ async def _checkpoint(run_id: str, *, owner: str, result: dict, usage: dict | No
     await budgets.retry_deadlocks(transaction)
 
 
-async def _settle(run_id: str, *, owner: str) -> Literal["completed", "rejected"]:
+async def _settle(run_id: str, *, owner: str) -> Literal["completed", "rejected", "rate_limited"]:
     """Settle the checkpoint exactly once; unpriceable usage keeps the hold for reconciliation."""
-    async def transaction() -> Literal["completed", "rejected"]:
+    async def transaction() -> Literal["completed", "rejected", "rate_limited"]:
         async with _factory()() as session, session.begin():
             # Other runs can settle this user's wallet after our identity reads.
             # Select isolation before any statement so that delta is not a stale snapshot write.
@@ -562,11 +563,12 @@ async def _settle(run_id: str, *, owner: str) -> Literal["completed", "rejected"
                 raise DurableRunProviderResultUnknown("api completion checkpoint is unavailable")
             envelope = result.get("envelope")
             rejected = isinstance(envelope, dict) and envelope.get("status_code") != 200
+            refusal = "rate_limited" if rejected and envelope.get("status_code") == 429 else "rejected"
             reservation = (await session.execute(select(ChatModelCallReservation).where(
                 ChatModelCallReservation.run_id == run_id, ChatModelCallReservation.segment_id == _SEGMENT,
             ).with_for_update().execution_options(populate_existing=True))).scalar_one()
             if reservation.status == "settled":
-                return "rejected" if rejected else "completed"
+                return refusal if rejected else "completed"
             if reservation.status != "reserved" or not isinstance(envelope, dict):
                 raise DurableRunProviderResultUnknown("api completion result cannot safely be settled")
             if rejected:
@@ -579,7 +581,7 @@ async def _settle(run_id: str, *, owner: str) -> Literal["completed", "rejected"
                     session, payer=payer, reference=f"run:{run.id}",
                     user_id=credit.actor_id(run.user_id, run.api_key_id),
                 )
-                return "rejected"
+                return refusal
             pricing = run.pricing_snapshot
             usage = load_segment_payload(segment.usage_payload)
             try:
@@ -660,9 +662,10 @@ async def _finish_settled(run_id: str, *, owner: str) -> None:
         await _finish(run_id, status="failed", message_id=None, owner=owner, error_code="provider_result_unknown",
                       safe_message="api completion usage cannot safely be settled")
         return
-    if outcome == "rejected":
+    if outcome != "completed":
         await _finish(run_id, status="failed", message_id=None, owner=owner, error_code="provider_rejected",
-                      safe_message="upstream provider rejected the request")
+                      safe_message=rejection_message(429) if outcome == "rate_limited"
+                      else "upstream provider rejected the request")
         return
     # A collected, billed result is published even if cancellation was requested meanwhile.
     await _finish(run_id, status="completed", message_id=None, owner=owner)
