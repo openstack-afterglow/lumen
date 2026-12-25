@@ -1473,6 +1473,28 @@ CREATE TABLE `chat_usage_logs` (
   KEY `idx_chat_usage_payer_user_created` (`payer_user_id`,`created_at`)
 ) ENGINE=InnoDB;
 
+CREATE TABLE `chat_usage_rates` (
+  `grain` varchar(6) NOT NULL,
+  `bucket_start` datetime NOT NULL,
+  `user_id` varchar(64) NOT NULL DEFAULT '',
+  `payer_domain_id` varchar(64) NOT NULL DEFAULT '',
+  `project_id` varchar(64) NOT NULL DEFAULT '',
+  `api_key_id` bigint NOT NULL DEFAULT 0,
+  `model_name` varchar(190) NOT NULL DEFAULT '',
+  `source` varchar(10) NOT NULL,
+  `outcome` varchar(16) NOT NULL,
+  `requests` bigint NOT NULL DEFAULT 0,
+  `input_tokens` bigint NOT NULL DEFAULT 0,
+  `cached_input_tokens` bigint NOT NULL DEFAULT 0,
+  `output_tokens` bigint NOT NULL DEFAULT 0,
+  PRIMARY KEY (`grain`,`bucket_start`,`user_id`,`payer_domain_id`,`project_id`,`api_key_id`,`model_name`,`source`,`outcome`),
+  KEY `idx_usage_rates_user` (`user_id`,`grain`,`bucket_start`),
+  KEY `idx_usage_rates_payer_domain` (`payer_domain_id`,`grain`,`bucket_start`),
+  KEY `idx_usage_rates_api_key` (`api_key_id`,`grain`,`bucket_start`),
+  CONSTRAINT `ck_usage_rates_grain` CHECK (`grain` in ('minute','hour')),
+  CONSTRAINT `ck_usage_rates_outcome` CHECK (`outcome` in ('success','lumen_limited','provider_limited','error'))
+) ENGINE=InnoDB;
+
 CREATE TABLE `chat_worker_registrations` (
   `id` char(36) NOT NULL,
   `worker_identity` varchar(190) NOT NULL,
