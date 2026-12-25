@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable, Mapping
+from contextlib import aclosing
 from typing import Any
 
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
-from lumen.auth import require_api_key_scopes
+from lumen.auth import ensure_scopes, require_api_key_scopes
 from lumen.services import completion_api as core
+from lumen.services.inference_authority import HOSTED_TOOL_CODE, completion_scopes, hosted_tool_message, hosted_tools
+from lumen.services.infrastructure.api_load import admit_sse, register_sse_resource
+from lumen.services.limits import refusal_headers
 
 from .streaming import events_with_ping
 
@@ -37,6 +41,8 @@ class AnthropicMessagesRequest(BaseModel):
     container: dict[str, Any] | None = None
     output_config: dict[str, Any] | None = None
 
+    # Closed on purpose: an unknown field such as Claude Code auto mode's `safeguards` is answered
+    # with an Anthropic 400 that names it (see lumen.main), so the client retries without it.
     model_config = {"extra": "forbid"}
 
 
@@ -80,7 +86,7 @@ class AnthropicCountTokensResponse(BaseModel):
     model_config = {"extra": "allow"}
 
 
-def anthropic_error(status_code: int, message: str) -> dict:
+def anthropic_error(status_code: int, message: str, *, code: str | None = None) -> dict:
     if status_code == 401:
         kind = "authentication_error"
     elif status_code == 403:
@@ -93,15 +99,39 @@ def anthropic_error(status_code: int, message: str) -> dict:
         kind = "invalid_request_error"
     else:
         kind = "api_error"
-    return {"type": "error", "error": {"type": kind, "message": message}}
+    # ``code`` is Lumen's addition to the Anthropic shape and appears on limit refusals only.
+    return {"type": "error", "error": {"type": kind, "message": message, **({"code": code} if code else {})}}
 
 
-def anthropic_error_response(status_code: int, message: str) -> JSONResponse:
+def anthropic_error_response(
+    status_code: int, message: str, *, code: str | None = None, retry_after: int | None = None,
+) -> JSONResponse:
+    headers = refusal_headers(code, retry_after)
     return JSONResponse(
         status_code=status_code,
-        content=anthropic_error(status_code, message),
-        headers={"Cache-Control": "no-store"},
+        content=anthropic_error(status_code, message, code=code if headers else None),
+        headers={"Cache-Control": "no-store", **headers},
     )
+
+
+def anthropic_validation_message(errors: Iterable[Mapping[str, Any]]) -> str:
+    """Name each rejected request field as the Anthropic API does, never echoing the input.
+
+    Claude Code recovers from a rejected capability only when a 400 names the field, e.g.
+    ``safeguards: Extra inputs are not permitted`` moves auto mode to its local classifier.
+    """
+    parts: list[str] = []
+    seen: set[str] = set()
+    for error in errors:
+        loc = [str(part) for part in error.get("loc", ())]
+        if len(loc) > 1 and loc[0] == "body":
+            loc = loc[1:]
+        message = str(error.get("msg") or "Invalid value")
+        text = f"{'.'.join(loc)}: {message}" if loc else message
+        if text not in seen:
+            seen.add(text)
+            parts.append(text)
+    return "; ".join(parts) or "Invalid request"
 
 
 def anthropic_protocol_headers(request: Request) -> dict[str, str]:
@@ -129,16 +159,22 @@ def _event(payload: dict) -> str:
     response_model=AnthropicMessagesResponse,
     openapi_extra={"security": [{"APIKeyBearer": []}, {"XApiKey": []}]},
 )
+@admit_sse
 async def messages(
     body: AnthropicMessagesRequest,
     request: Request,
     x_lumen_provider: str | None = Header(default=None, alias="X-Lumen-Provider"),
     token_info: dict = Depends(require_api_key_scopes("compat:completions:write")),
 ):
+    request_body = body.model_dump(exclude_none=True)
+    if hosted := hosted_tools(request_body):
+        return anthropic_error_response(403, f"{hosted_tool_message(hosted)} ({HOSTED_TOOL_CODE})")
+    ensure_scopes(token_info, *completion_scopes(request_body))
     try:
         provider = core.select_api_provider(body.provider, x_lumen_provider)
-        resolved = await core.resolve_api(body.model, provider=provider)
-        await core.precheck(token_info["user_id"], token_info["project_id"], api_key_id=token_info.get("api_key_id"))
+        resolved = await core.resolve_api(body.model, provider=provider, operation="messages")
+        await core.precheck(token_info["user_id"], token_info["project_id"], api_key_id=token_info.get("api_key_id"),
+                            payer=token_info.get("payer"), model=resolved["model_name"])
         options = body.model_dump(
             exclude={"model", "provider", "messages", "max_tokens", "stream"},
             exclude_none=True,
@@ -154,23 +190,27 @@ async def messages(
             user_id=token_info["user_id"],
             project_id=token_info["project_id"],
             api_key_id=token_info.get("api_key_id"),
+            payer=token_info.get("payer"),
             options=options,
         )
     except core.CompletionError as exc:
-        return anthropic_error_response(exc.status_code, exc.message)
+        return anthropic_error_response(exc.status_code, exc.message, code=exc.code, retry_after=exc.retry_after)
 
     if not body.stream:
         return JSONResponse(content=result)
+    # The provider stream is already open; the SSE owner closes it even if the body never starts.
+    register_sse_resource(request, result)
 
     async def generate() -> AsyncIterator[str]:
-        try:
-            async for payload in events_with_ping(result):
-                if payload is None:
-                    yield 'event: ping\ndata: {"type":"ping"}\n\n'
-                else:
-                    yield _event(payload)
-        except Exception:
-            yield _event(anthropic_error(502, "upstream model error"))
+        async with aclosing(events_with_ping(result)) as events:
+            try:
+                async for payload in events:
+                    if payload is None:
+                        yield 'event: ping\ndata: {"type":"ping"}\n\n'
+                    else:
+                        yield _event(payload)
+            except Exception:
+                yield _event(anthropic_error(502, "upstream model error"))
 
     return StreamingResponse(
         generate(),
@@ -193,7 +233,7 @@ async def count_tokens(
     del token_info
     try:
         provider = core.select_api_provider(body.provider, x_lumen_provider)
-        resolved = await core.resolve_api(body.model, provider=provider)
+        resolved = await core.resolve_api(body.model, provider=provider, operation="count_tokens")
         payload = body.model_dump(exclude={"provider"}, exclude_none=True)
         return await core.count_anthropic_tokens(
             resolved=resolved,
@@ -201,4 +241,4 @@ async def count_tokens(
             anthropic_headers=anthropic_protocol_headers(request),
         )
     except core.CompletionError as exc:
-        return anthropic_error_response(exc.status_code, exc.message)
+        return anthropic_error_response(exc.status_code, exc.message, code=exc.code, retry_after=exc.retry_after)
