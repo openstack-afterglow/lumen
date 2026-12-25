@@ -540,7 +540,9 @@ async def _serve() -> None:
         if loop.active:
             await asyncio.gather(*loop.active.values(), return_exceptions=True)
         from lumen.db import close_db
+        from lumen.services import usage_rates
 
+        await usage_rates.flush()
         await chat_checkpointer.close()
         try:
             await registry.close()

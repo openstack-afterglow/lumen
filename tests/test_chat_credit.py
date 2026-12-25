@@ -195,6 +195,7 @@ class TestPrecheckApiKeyLimit:
             self.wallet = wallet
             self.key_row = key_row
             self.month_usage = month_usage
+            self.pending = Decimal("0")
             self.executed_stmts = []
 
         async def __aenter__(self):
@@ -232,6 +233,10 @@ class TestPrecheckApiKeyLimit:
                     return self.val
 
             return ScalarResult(self.month_usage)
+
+        async def scalar(self, stmt):
+            # Holds in progress and domain spend, read only to explain a refusal.
+            return self.pending
 
     @staticmethod
     def _make_wallet(max_quota=Decimal("100"), used_quota=Decimal("0"), period_start=None, is_active=True):
@@ -315,6 +320,46 @@ class TestPrecheckApiKeyLimit:
         self._mock_db(monkeypatch, session)
 
         await credit.precheck("u1", "p1", api_key_id=10)
+        assert len(session.executed_stmts) == 1
+
+    async def test_refusal_carries_its_code_and_the_numbers_behind_it(self, monkeypatch):
+        def key(**limits):
+            return SimpleNamespace(**{
+                "id": 10, "owner_user_id": "u1", "owner_project_id": "p1", "is_active": True, "revoked_at": None,
+                "owner_monthly_credit_limit": None, "admin_monthly_credit_limit": None,
+                "owner_weekly_credit_limit": None, **limits,
+            })
+
+        for wallet, row, code, used, limit in (
+            (self._make_wallet(max_quota=Decimal("100"), used_quota=Decimal("100")), None,
+             "user_monthly_limit", "107", "100"),
+            (self._make_wallet(), key(owner_monthly_credit_limit=Decimal("5")), "api_key_monthly_limit", "5", "5"),
+            (self._make_wallet(), key(owner_weekly_credit_limit=Decimal("5")), "api_key_weekly_limit", "5", "5"),
+        ):
+            session = self.FakeSession(wallet=wallet, key_row=row, month_usage=Decimal("5"))
+            session.pending = Decimal("7")
+            self._mock_db(monkeypatch, session)
+            with pytest.raises(credit.QuotaExceeded) as refused:
+                await credit.precheck("u1", "p1", api_key_id=10 if row else None)
+            status = refused.value.status
+            assert refused.value.code == code
+            assert (status.used, status.reserved, status.limit) == (Decimal(used), Decimal("7"), Decimal(limit))
+            assert status.api_key_id == (10 if row else None)
+            assert status.resets_at > datetime.now(UTC)
+            message = refused.value.public_message
+            assert f"Lumen usage limit reached ({code})" in message
+            assert f"Used {used}, reserved 7, limit {limit} credits. Resets at " in message
+
+    async def test_weekly_wallet_refusal_reads_the_ledger_once(self, monkeypatch):
+        wallet = self._make_wallet(max_quota=Decimal("0"))
+        wallet.max_quota_weekly = Decimal("10")
+        session = self.FakeSession(wallet=wallet, month_usage=Decimal("12"))
+        session.pending = Decimal("3")
+        self._mock_db(monkeypatch, session)
+        with pytest.raises(credit.QuotaExceeded) as refused:
+            await credit.precheck("u1", "p1")
+        assert refused.value.code == "user_weekly_limit"
+        assert (refused.value.status.used, refused.value.status.reserved) == (Decimal("12"), Decimal("3"))
         assert len(session.executed_stmts) == 1
 
     async def test_equal_or_over_rejection_with_exact_message(self, monkeypatch):

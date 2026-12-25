@@ -609,11 +609,12 @@ async def actor_monthly_status(session, user_id: str, wallet: UserWallet, limit:
     return LimitStatus("user_monthly", wallet.used_quota_this_month + domain_spend, pending, limit, next_month_start())
 
 
-async def actor_weekly_status(session, user_id: str, limit: Decimal) -> LimitStatus:
-    """The weekly guard covers only what the user's own wallet pays."""
+async def actor_weekly_status(session, user_id: str, limit: Decimal, *, used: Decimal | None = None) -> LimitStatus:
+    """The weekly guard covers only what the user's own wallet pays. ``used`` is a sum already read."""
     if limit <= 0:
         return LimitStatus("user_weekly", Decimal(0), Decimal(0), None, next_week_start())
-    used = await _ledger_credited_since(session, since=week_start(), user_id=user_id, user_payer_only=True)
+    if used is None:
+        used = await _ledger_credited_since(session, since=week_start(), user_id=user_id, user_payer_only=True)
     pending = await domain_credit.pending(session, None, actor_user_id=user_id, user_funded=True)
     return LimitStatus("user_weekly", used, pending, limit, next_week_start())
 
@@ -687,7 +688,7 @@ async def _precheck_user(user_id: str, project_id: str | None, api_key_id: int |
             if system.weekly > 0:
                 used = await _ledger_credited_since(session, since=week_start(), user_id=user_id, user_payer_only=True)
                 if used >= system.weekly:
-                    raise refused(await actor_weekly_status(session, user_id, system.weekly))
+                    raise refused(await actor_weekly_status(session, user_id, system.weekly, used=used))
             if api_key_id is not None:
                 key = await session.get(ChatApiKey, api_key_id)
                 if (key is None or key.owner_user_id != user_id or not key.is_active or key.revoked_at is not None
