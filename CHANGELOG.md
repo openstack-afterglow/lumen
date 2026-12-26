@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- **마스터 키 교체 명령 / Master key rotation command:** 서비스를 멈춘 상태에서 `python -m lumen.scripts.rotate_master_key`가 `lumen_encryption_key`로 저장된 값과 키 기반 digest를 새 키로 옮긴다. `--check`, `--apply`, `--verify`가 있고, 바뀐(swapped) 키 파일은 거부하며, Galera에서는 `--commit-per-batch`가 필요하다. 절차와 롤백은 `docs/master-key-rotation.md`에 있다. 서비스 동작은 바뀌지 않는다. / An offline command moves everything stored under `lumen_encryption_key` to a new key, with check, apply and verify modes. It refuses swapped key files and requires batch commits on Galera. See `docs/master-key-rotation.md`. Service behaviour does not change.
+- **DB 영향 / Database impact:** 스키마 변경 없음; 명령을 실행할 때만 데이터가 다시 암호화된다. / No schema change; data is re-encrypted only when the command is run.
+
 ## 0.6.56 — 2026-12-25
 
 - **거절 이유와 한도 코드 / Refusals that say which limit:** 추론 호출이 거절되면 `api_key_monthly_limit`, `api_key_weekly_limit`, `user_monthly_limit`, `user_weekly_limit`, `domain_credit_insufficient`, `provider_rate_limited` 중 하나를 `code`로, 거절한 쪽을 `X-Lumen-Limit-Source: lumen|provider` 헤더로 알린다. 키·사용자 한도 메시지는 사용·예약·한도 크레딧과 초기화 시각을 담고, 조직 풀 잔액은 보여주지 않는다. 상태 코드(호환 429, native 402)와 각 프로토콜의 오류 형식은 그대로다. / A refused inference call carries a stable code and the side that refused it. Key and user limits state used, reserved and limit credits and the reset time; pool balances stay hidden. Statuses and error shapes are unchanged.

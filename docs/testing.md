@@ -1,5 +1,9 @@
 # 테스트
 
+## Master key rotation (Unreleased, 2026-12-27)
+
+`test-passed` on `c436ef1` (0.6.56), macOS, CPython 3.12, throwaway data only: `tests/test_rotate_master_key.py` 53 passed. `lumen-test integration -k "master_key_rotation or schema_snapshot or vault"` 18 passed on MariaDB 11 and again on 10.11, both with a disposable pgvector server in `LUMEN_TEST_POSTGRES_URL`; CI does not set that variable, so the PostgreSQL cases are skipped there. The unmarked suite had 9,429 passed and 11 failed, all in `tests/test_bifrost_runtime.py` and identical on the base. A real Galera cluster was not tested: its detection uses a stubbed `wsrep_on`. Not `live-verified`.
+
 ## Conversation list keyset paging (0.6.52)
 
 `perf/conversations-keyset` on `origin/dev` `1abcae0c`, 2026-12-20, CPython 3.12.13. Two disposable Compose stacks, each with `lumen-migrate --apply --no-schema-repair`: MariaDB 11.8.10 (`mariadb:11`, the Compose default) and MariaDB 10.11.20 (`LUMEN_TEST_MARIADB_IMAGE=mariadb:10.11`).

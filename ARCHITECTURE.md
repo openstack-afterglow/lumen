@@ -715,9 +715,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "a7685acc5915f27c873649b54966448a6e121803b9e4ad353d723504e5284d30",
-  "reviewed_at": "2026-12-25T10:13:58Z",
-  "summary": "Release 0.6.56; usage rates, limits and refusal codes"
+  "source_sha256": "897b9167d8de7a3ffb16cc557d8eff0e619a11df8d9cd3bb5cc127d5a6c73cbd",
+  "reviewed_at": "2026-12-26T18:30:48Z",
+  "summary": "Offline master-key rotation tool, its tests, runbook and vault body-hash helper, ported onto 0.6.56; key inventory rechecked with migration 048; no runtime behaviour change"
 }
 ```
 <!-- architecture-review:end -->
