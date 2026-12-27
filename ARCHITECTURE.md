@@ -4,6 +4,8 @@ Every image run sends one read-only HeadBucket (3-second cap) before committing 
 
 ## Overview
 
+PDF inspection and managed fetch use pypdf 7.4.2 in the service; the independently installable default-tools plugin requires pypdf >=7.4.2,<8. The asset inspector retains its 200-page limit and bounded child; service and plugin fetchers retain their 50-page and 50,000-character limits. The library also applies its own page-tree depth limit, so unusually deep documents can be rejected. The sandbox Markitdown environment uses pypdfium2, not pypdf.
+
 Lumen은 owned provider transport(`provider_client` + private Bifrost converter), LangGraph/LangChain agent runtime, 대화·durable run journal, server-managed tool/skill/memory, usage ledger와 provider secret을 소유하는 독립 AI 채팅 서비스다. Afterglow는 제품 UI와 인증된 BFF를 소유하고, Lumen은 `/v1` API와 실제 실행·영속성을 소유한다.
 
 - Repository: https://github.com/openstack-afterglow/lumen
@@ -717,9 +719,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "11198a4bf8aea48c7ac3322dfd667e0a2bd4886ba43337a8b05ca493fa679219",
-  "reviewed_at": "2026-12-27T08:36:31Z",
-  "summary": "Pillow 13.0.0, PyJWT 2.15.1 and certifi 2026.11.20 on top of the master-key rotation tool and image storage probe; boundaries, flows and stores unchanged"
+  "source_sha256": "e9d52ffdc7293b5fa45abf87c2870515f6c7ccfa82339d930022f4c966018961",
+  "reviewed_at": "2026-12-27T12:20:56Z",
+  "summary": "Reviewed PDF service and default-tools extraction, asset inspection, dependency constraints and generated-PDF tests; retained application limits and documented pypdf 7 page-tree depth behaviour."
 }
 ```
 <!-- architecture-review:end -->
