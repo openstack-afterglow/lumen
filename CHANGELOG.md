@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **PDF 라이브러리 / PDF library:** service pypdf 6.7.3 → 7.4.2; 독립 tools plugin도 7.4.2 이상 8 미만을 요구한다. 기존 페이지·응답 크기 제한은 유지하며 pypdf 7의 더 엄격한 페이지 트리 깊이 제한으로 매우 깊은 문서는 거부될 수 있다. DB 변경 없음. / Upgrade pypdf and require the same fixed minimum for the standalone tools plugin. Existing page and response bounds remain; very deep page trees may now be rejected by pypdf. No database change.
+
 - **의존성 갱신 / Dependency updates:** Pillow 12.1.1 → 13.0.0, PyJWT 2.13.0 → 2.15.1, certifi 2026.7.22 → 2026.11.20(service·SDK·sandbox lock). 다른 패키지 버전, API, 이미지 형식과 크기 제한은 그대로다. / Service, SDK and sandbox locks move to these releases. No other package version, API, accepted image format or size limit changes.
 - **공개 CA 목록 / Public CA bundle:** 새 certifi는 emSign Root CA C1·ECC Root CA C3·G3, Buypass Class 2·3, Certigna Root CA, QuoVadis Root CA 1 G3·3 G3 루트를 신뢰 목록에서 뺐다. 이 루트로만 이어지는 인증서를 쓰는 endpoint에는 운영자가 CA bundle을 지정해야 한다. / The new certifi drops these roots, so an endpoint whose certificate chains only to one of them needs an operator-supplied CA bundle.
 - DB migration: none.

@@ -1,5 +1,9 @@
 # 테스트
 
+## pypdf 7.4.2 (Unreleased)
+
+On `origin/dev` `0a5fe98`, macOS arm64, CPython 3.12.13, generated PDFs only: `test-passed` 110 focused cases covering assets, fetchers, the default tools plugin and PDF compatibility. Normal text, metadata, page and character bounds, encrypted and truncated input, deep and cyclic page trees are covered; depth 200 is refused under pypdf's depth limit while depth 50 succeeds. `ruff check tests/test_pypdf_compatibility.py` passed. The non-integration/system suite had 9,463 passed, 11 failed, 994 deselected; all failures were in `test_bifrost_runtime.py`. With the `origin/dev` manifests and lock restored temporarily in the same worktree and an isolated environment, the same file had the identical 11 failures and 3 passed. No integration, container or deployed verification was performed.
+
 ## Pillow 13, PyJWT 2.15 and certifi update (Unreleased)
 
 `fix/security-deps` on `origin/dev` `c436ef1`, 2026-12-27, Linux x86_64, CPython 3.12.14, without Go or a built `lumen-bifrost`.

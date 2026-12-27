@@ -4,6 +4,8 @@
 
 ## Image gallery access
 
+The PDF asset inspector and managed fetch retain their existing bounds and error handling with pypdf 7.4.2. pypdf also enforces its own page-tree depth bound; exceeding it is an inspection or extraction failure. The independently installed default-tools plugin requires pypdf >=7.4.2,<8.
+
 Only the owner in the originating project can toggle a completed image run. An explicit share exposes its prompt, options, model, captured Keystone owner name, per-run usage and clean generated outputs to other ordinary readers in the exact Keystone project domain. Reserved Personal and Accounts domains cannot publish or read organization shares. Restricted credentials never gain cross-project access through this route. No gallery operation reads a caller-supplied domain, looks up another user's profile, or broadens the ordinary asset endpoint. Each stream request rechecks publication or exact owner and project, output linkage and clean status; private cache headers prevent reuse after unsharing. A recipient may still retain an already-downloaded image.
 
 Chat tool arguments cannot choose a payer, share flag, destination or provider account. Image admission and the worker's pre-provider fence recheck the original credential scopes, reserve the bounded media charge and use the same scanned asset pipeline as the Studio. Chat completion receives an owned canonical image part, never a provider URL or bearer credential.
