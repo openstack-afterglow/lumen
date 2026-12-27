@@ -9,6 +9,16 @@
 - The bounded inspector child returned the same result with Pillow 12.1.1 and 13.0.0 for 24 generated sample files (JPEG, PNG, WebP, GIF and rejected formats, up to 40 megapixels, whole and damaged).
 - Not verified: integration and system layers, container images, linux/arm64 and a live deployment.
 
+## Master key rotation (Unreleased, 2026-12-27)
+
+`test-passed` on `c436ef1` (0.6.56), macOS, CPython 3.12, throwaway data only: `tests/test_rotate_master_key.py` 53 passed. `lumen-test integration -k "master_key_rotation or schema_snapshot or vault"` 18 passed on MariaDB 11 and again on 10.11, both with a disposable pgvector server in `LUMEN_TEST_POSTGRES_URL`; CI does not set that variable, so the PostgreSQL cases are skipped there. The unmarked suite had 9,429 passed and 11 failed, all in `tests/test_bifrost_runtime.py` and identical on the base. A real Galera cluster was not tested: its detection uses a stubbed `wsrep_on`. Not `live-verified`.
+
+## Image storage refusals (Unreleased, 2026-12-27)
+
+Port onto `c436ef1` (0.6.56), macOS, CPython 3.12, disposable MariaDB 11 and Redis 7: `lumen-test integration -k "image or media or audio or batch_coordinator or usage_rates"` 171 passed. The storage test now also checks that each refused run is counted once as `error` in the usage rates and that the tool replay does not count it again. The unmarked suite had 9,380 passed and 12 failed: the 11 `tests/test_bifrost_runtime.py` cases below, which fail identically on `c436ef1`, and `test_root_wheel_contains_kolla_shared_data`, which passes once `uv` is on `PATH`. Not `live-verified`.
+
+Original branch: `test-passed` on macOS, base `1abcae0` (0.6.49): `lumen-test integration -k "image or media or audio or batch_coordinator"` 152 passed. `tests/integration/test_image_storage_failure.py` drives the chat tool, the child run and the real asset ledger with an S3 client that returns 403 at the first or second HeadBucket. It checks one or zero provider calls, no bucket creation or write, the hold state, the terminal event, the tool code, replay and log redaction. The parser child and scanner are replaced there because the parser's rlimits need Linux. The unmarked suite had 9,147 passed and 11 failed; all 11 are in `tests/test_bifrost_runtime.py` and fail identically on the base. Not `live-verified`.
+
 ## Conversation list keyset paging (0.6.52)
 
 `perf/conversations-keyset` on `origin/dev` `1abcae0c`, 2026-12-20, CPython 3.12.13. Two disposable Compose stacks, each with `lumen-migrate --apply --no-schema-repair`: MariaDB 11.8.10 (`mariadb:11`, the Compose default) and MariaDB 10.11.20 (`LUMEN_TEST_MARIADB_IMAGE=mariadb:10.11`).

@@ -269,6 +269,51 @@ def test_put_object_creates_missing_project_bucket_before_upload(tmp_path: Path,
     ]
 
 
+def _refusing_client(calls: list[str], error: Exception):
+    class Client:
+        def head_bucket(self, *, Bucket):
+            calls.append("head")
+            raise error
+
+        def __getattr__(self, name):
+            return lambda *_args, **_kwargs: calls.append(name)
+
+    return Client()
+
+
+def _s3_error(status: int) -> ClientError:
+    return ClientError({"Error": {"Code": str(status)}, "ResponseMetadata": {"HTTPStatusCode": status}}, "HeadBucket")
+
+
+def test_put_object_never_creates_or_writes_past_a_forbidden_bucket(tmp_path: Path, monkeypatch):
+    path = tmp_path / "image.png"
+    path.write_bytes(b"png")
+    calls: list[str] = []
+    monkeypatch.setattr(assets, "_s3_client", lambda _config: _refusing_client(calls, _s3_error(403)))
+
+    with pytest.raises(assets.AssetUnavailable) as raised:
+        assets.put_file(path, config={"encryption": "none"}, bucket="project-bucket", key="k", mime_type="image/png")
+
+    assert calls == ["head"]
+    assert assets._client_error_status(raised.value) == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error, forbidden", [
+    (_s3_error(403), True),
+    (_s3_error(404), False),  # the write creates a missing bucket
+    (_s3_error(503), False),
+    (OSError("unreachable"), False),
+])
+async def test_storage_probe_is_read_only_and_only_a_403_is_certain(monkeypatch, error, forbidden):
+    calls: list[str] = []
+    monkeypatch.setattr(assets, "_asset_config", lambda: {"bucket": "lumen-chat-assets"})
+    monkeypatch.setattr(assets, "_s3_client", lambda _config: _refusing_client(calls, error))
+
+    assert await assets.project_storage_forbidden("project-1") is forbidden
+    assert calls == ["head"]
+
+
 def test_put_object_omits_sse_header_only_for_explicit_none(tmp_path: Path, monkeypatch):
     path = tmp_path / "image.png"
     path.write_bytes(b"png")

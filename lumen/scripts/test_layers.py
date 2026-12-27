@@ -17,6 +17,7 @@ _TEARDOWN = ["down", "-v", "--remove-orphans", "--timeout", "1"]
 # Data-free DDL plus real ledger receipts observed on the production MariaDB 10.11 server.
 _PRODUCTION_SCHEMA = "tests/fixtures/production-0.6.20-schema.sql"
 _PRODUCTION_DATABASE = "ALTER DATABASE lumen CHARACTER SET utf8mb3 COLLATE utf8mb3_general_ci;\nUSE lumen;\n"
+_ROOT_PASSWORD = "local-root-only"  # Disposable stack only; see docker-compose.system.yml.
 _EXTERNAL_INTEGRATION_TARGETS = ("LUMEN_TEST_COMPOSE_PROJECT", "LUMEN_TEST_DATABASE_URL", "LUMEN_TEST_REDIS_URL")
 
 
@@ -76,7 +77,7 @@ def _load_production_schema(compose_file: str, env: dict[str, str]) -> int:
     with open(_PRODUCTION_SCHEMA, encoding="utf-8") as fixture:
         sql = _PRODUCTION_DATABASE + fixture.read()
     command = ["docker", "compose", "-f", compose_file, "exec", "-T", "mariadb",
-               "mariadb", "-uroot", "-plocal-root-only"]
+               "mariadb", "-uroot", f"-p{_ROOT_PASSWORD}"]
     return subprocess.run(command, input=sql, text=True, env=env).returncode
 
 
@@ -103,6 +104,11 @@ def run_integration(extra_args: list[str] | None = None, *, production_schema: b
     env["DATABASE_URL"] = (
         os.environ.get("LUMEN_TEST_DATABASE_URL") or f"mysql+aiomysql://lumen:lumen@127.0.0.1:{mariadb_port}/lumen"
     )
+    if not os.environ.get("LUMEN_TEST_DATABASE_URL"):
+        # Tests that rotate or rebuild a whole database create their own beside the shared one.
+        env.setdefault(
+            "LUMEN_TEST_ADMIN_DATABASE_URL", f"mysql+aiomysql://root:{_ROOT_PASSWORD}@127.0.0.1:{mariadb_port}/lumen"
+        )
     env["REDIS_URL"] = os.environ.get("LUMEN_TEST_REDIS_URL") or f"redis://127.0.0.1:{redis_port}/0"
     env["LUMEN_ENCRYPTION_KEY"] = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 

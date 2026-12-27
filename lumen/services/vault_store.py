@@ -155,6 +155,14 @@ def new_note(*, user_id: str, domain_id: str | None, slug: str, title: str, kind
     )
 
 
+def note_body_hash(note_scope_key: str, revision: int, plaintext: str) -> str:
+    """Keyed, revision-bound concurrency token; key rotation recomputes it with the same function."""
+    return hmac.new(
+        derive_encryption_subkey(b"agent_vault_body_hash"),
+        _canonical([note_scope_key, revision, plaintext]).encode(), hashlib.sha256,
+    ).hexdigest()
+
+
 async def revise(session, note: VaultNote, *, plaintext: str, change: str,
                  vector_event: str | None = None, imported: bool = False) -> None:
     """Store current value and audit snapshot in the same transaction."""
@@ -162,10 +170,7 @@ async def revise(session, note: VaultNote, *, plaintext: str, change: str,
     if not imported:
         note.updated_at = datetime.now(UTC)
     note.content = encrypt_chat_content(plaintext)
-    note.body_hash = hmac.new(
-        derive_encryption_subkey(b"agent_vault_body_hash"),
-        _canonical([note.scope_key, note.revision, plaintext]).encode(), hashlib.sha256,
-    ).hexdigest()
+    note.body_hash = note_body_hash(note.scope_key, note.revision, plaintext)
     await session.flush()
     session.add(VaultRevision(
         note_id=note.id, revision=note.revision, content=note.content, body_hash=note.body_hash,

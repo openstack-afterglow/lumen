@@ -1,5 +1,7 @@
 # Lumen Architecture
 
+Every image run sends one read-only HeadBucket (3-second cap) before committing its hold. Only a 403, which `_ensure_bucket` never writes past, ends the run as `image_storage_unavailable` without a hold or provider call; a missing bucket, another error or a timeout proceeds. An object-store failure after generation ends it as `image_result_storage_failed`: recorded usage is kept, the hold becomes `unknown`, and nothing is generated again. The chat tool forwards only these two child codes, with its own fixed text; every other child failure stays `image_tool_failed`. Scanner, database and lost-worker failures stay `provider_result_unknown`.
+
 ## Overview
 
 Lumen은 owned provider transport(`provider_client` + private Bifrost converter), LangGraph/LangChain agent runtime, 대화·durable run journal, server-managed tool/skill/memory, usage ledger와 provider secret을 소유하는 독립 AI 채팅 서비스다. Afterglow는 제품 UI와 인증된 BFF를 소유하고, Lumen은 `/v1` API와 실제 실행·영속성을 소유한다.
@@ -715,9 +717,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "4786693ee8e42b953c81e4e37a57436d9f675342b197ae9a8e4d053270e3236b",
-  "reviewed_at": "2026-12-27T08:29:15Z",
-  "summary": "Pillow 13.0.0, PyJWT 2.15.1 and certifi 2026.11.20 in the service, SDK and sandbox locks; image inspection, size limits, ownership, flows and stores unchanged; regression tests added"
+  "source_sha256": "11198a4bf8aea48c7ac3322dfd667e0a2bd4886ba43337a8b05ca493fa679219",
+  "reviewed_at": "2026-12-27T08:36:31Z",
+  "summary": "Pillow 13.0.0, PyJWT 2.15.1 and certifi 2026.11.20 on top of the master-key rotation tool and image storage probe; boundaries, flows and stores unchanged"
 }
 ```
 <!-- architecture-review:end -->

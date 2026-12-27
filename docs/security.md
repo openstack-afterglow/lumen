@@ -178,3 +178,7 @@ Batch validation은 최대 100행 chunk마다 현재 owner authority와 key 상�
 - provider billing 조회는 provider/capability별 고정된 공식 HTTPS endpoint만 사용하고 redirect를 따르지 않는다. OpenAI/Anthropic 관리자 키는 별도 crypto domain에서 복호화해 organization report 요청에만 쓰며 custom base로 보내지 않는다. 응답은 allowlist된 숫자·통화·상태 필드만 projection하며 Authorization, raw upstream body, 원문 오류를 반환하거나 기록하지 않는다.
 - admin network 접근과 user-native API surface를 분리한다.
 - runtime restore/scale-in에는 provider 소유권+generation과 worker drain/active lease를 대조한다. 미확정 cloud create를 새 VM으로 재시도하거나 중단된 provider/tool 작업을 증거 없이 중복 실행하지 않는다.
+
+## Master key rotation
+
+`lumen_encryption_key` is replaced offline with `lumen.scripts.rotate_master_key`; see [master-key-rotation.md](master-key-rotation.md). The tool refuses an old key that differs from the service configuration, prints key fingerprints only, and does not make data safe that was already copied together with the old key.
