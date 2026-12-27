@@ -717,9 +717,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "a0d66f1c16c34388a20f87dac7231d96f4515ff6b6d84d187f383452d1050d94",
-  "reviewed_at": "2026-12-27T08:14:41Z",
-  "summary": "Offline master-key rotation tool, its tests, runbook and vault body-hash helper, merged with the image storage probe from dev; no runtime behaviour change"
+  "source_sha256": "11198a4bf8aea48c7ac3322dfd667e0a2bd4886ba43337a8b05ca493fa679219",
+  "reviewed_at": "2026-12-27T08:36:31Z",
+  "summary": "Pillow 13.0.0, PyJWT 2.15.1 and certifi 2026.11.20 on top of the master-key rotation tool and image storage probe; boundaries, flows and stores unchanged"
 }
 ```
 <!-- architecture-review:end -->

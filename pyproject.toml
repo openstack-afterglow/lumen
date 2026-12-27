@@ -42,7 +42,7 @@ service = [
     "jsonschema==4.26.0",
     "beautifulsoup4==4.14.3",
     "puremagic==1.30",
-    "Pillow==12.1.1",
+    "Pillow==13.0.0",
     "pypdf==6.7.3",
     "mutagen==1.47.0",
     "pgvector==0.4.2",

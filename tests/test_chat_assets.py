@@ -711,6 +711,43 @@ def test_png_overlay_metadata_proves_transparency_and_oriented_dimensions(tmp_pa
     assert asset_inspector.inspect(path)["metadata"] == {"width": 2, "height": 4}
 
 
+@pytest.mark.parametrize("image_format", ["JPEG", "PNG", "WEBP"])
+@pytest.mark.parametrize("orientation,expected", [(None, (6, 4)), (3, (6, 4)), (6, (4, 6))])
+def test_uploaded_raster_formats_report_displayed_dimensions(tmp_path, image_format, orientation, expected):
+    from PIL import Image
+
+    path = tmp_path / "content"
+    exif = Image.Exif()
+    if orientation:
+        exif[274] = orientation
+    Image.new("RGB", (6, 4), "blue").save(path, format=image_format, exif=exif)
+    inspected = {"mime_type": f"image/{image_format.lower()}",
+                 "metadata": {"width": expected[0], "height": expected[1]}}
+    assert asset_inspector.inspect(path) == inspected
+    if sys.platform != "darwin":
+        upload = assets.inspect_file(path, original_name="upload")
+        assert (upload.mime_type, upload.metadata) == (inspected["mime_type"], inspected["metadata"])
+
+
+@pytest.mark.parametrize("size,accepted", [((8000, 5000), True), ((8001, 5000), False), ((10000, 10000), False)])
+def test_uploaded_image_pixel_limit(tmp_path, size, accepted):
+    from PIL import Image
+
+    path = tmp_path / "content"
+    Image.new("1", size).save(path, format="PNG")
+    if accepted:
+        assert asset_inspector.inspect(path)["metadata"] == {"width": size[0], "height": size[1]}
+    else:
+        with pytest.raises((ValueError, Image.DecompressionBombWarning)):
+            asset_inspector.inspect(path)
+    if sys.platform != "darwin":
+        if accepted:
+            assert assets.inspect_file(path, original_name="upload").metadata["width"] == size[0]
+        else:
+            with pytest.raises(assets.AssetError):
+                assets.inspect_file(path, original_name="upload")
+
+
 @pytest.mark.parametrize("media_type,size,allowed", [
     ("image/jpeg", 6 * 1024 * 1024, True),   # a Gemini 4K JPEG
     ("image/jpeg", 21 * 1024 * 1024, False),
