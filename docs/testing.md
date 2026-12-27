@@ -1,5 +1,14 @@
 # 테스트
 
+## Pillow 13, PyJWT 2.15 and certifi update (Unreleased)
+
+`fix/security-deps` on `origin/dev` `c436ef1`, 2026-12-27, Linux x86_64, CPython 3.12.14, without Go or a built `lumen-bifrost`.
+
+- `test-passed`: `pytest -m "not integration and not system" tests` 9,400 passed, 1 failed, 985 deselected. Unmodified `c436ef1` on the same host: 9,386 passed and the same single failure (a sandbox file-permission test that needs umask 022; the host uses 0002, and it passes on both trees with 022). SDK 145 passed, sandbox package 101 passed / 9 skipped, plugins 110 passed / 1 skipped, root and SDK Ruff clean.
+- New cases pin displayed dimensions for JPEG/PNG/WebP uploads with EXIF orientation, the 40-megapixel limit and image size read from the leading part of a large image. They also passed with Pillow 12.1.1 on macOS.
+- The bounded inspector child returned the same result with Pillow 12.1.1 and 13.0.0 for 24 generated sample files (JPEG, PNG, WebP, GIF and rejected formats, up to 40 megapixels, whole and damaged).
+- Not verified: integration and system layers, container images, linux/arm64 and a live deployment.
+
 ## Conversation list keyset paging (0.6.52)
 
 `perf/conversations-keyset` on `origin/dev` `1abcae0c`, 2026-12-20, CPython 3.12.13. Two disposable Compose stacks, each with `lumen-migrate --apply --no-schema-repair`: MariaDB 11.8.10 (`mariadb:11`, the Compose default) and MariaDB 10.11.20 (`LUMEN_TEST_MARIADB_IMAGE=mariadb:10.11`).

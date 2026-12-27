@@ -167,6 +167,15 @@ def test_claude_images_count_patches_up_to_the_documented_maximum(size, tokens):
     assert _bound([translated], provider="openai_compatible", model="llava") is None
 
 
+@pytest.mark.parametrize("image_format", ["JPEG", "PNG"])
+def test_image_size_is_read_from_the_leading_part_of_a_large_image(image_format):
+    out = io.BytesIO()
+    Image.effect_noise((500, 400), 100).convert("RGB").save(out, image_format)
+    data = base64.b64encode(out.getvalue()).decode()
+    assert len(data) > request_bounds._IMAGE_HEADER_CHARS
+    assert request_bounds._dimensions(data) == (500, 400)
+
+
 def test_unreadable_claude_image_uses_the_documented_maximum():
     bound = _bound([{"type": "image", "source": {"type": "base64", "data": "AAAA"}}])
     assert 4784 < bound < 10_000

@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- **의존성 갱신 / Dependency updates:** Pillow 12.1.1 → 13.0.0, PyJWT 2.13.0 → 2.15.1, certifi 2026.7.22 → 2026.11.20(service·SDK·sandbox lock). 다른 패키지 버전, API, 이미지 형식과 크기 제한은 그대로다. / Service, SDK and sandbox locks move to these releases. No other package version, API, accepted image format or size limit changes.
+- **공개 CA 목록 / Public CA bundle:** 새 certifi는 emSign Root CA C1·ECC Root CA C3·G3, Buypass Class 2·3, Certigna Root CA, QuoVadis Root CA 1 G3·3 G3 루트를 신뢰 목록에서 뺐다. 이 루트로만 이어지는 인증서를 쓰는 endpoint에는 운영자가 CA bundle을 지정해야 한다. / The new certifi drops these roots, so an endpoint whose certificate chains only to one of them needs an operator-supplied CA bundle.
+- DB migration: none.
+
 ## 0.6.56 — 2026-12-25
 
 - **거절 이유와 한도 코드 / Refusals that say which limit:** 추론 호출이 거절되면 `api_key_monthly_limit`, `api_key_weekly_limit`, `user_monthly_limit`, `user_weekly_limit`, `domain_credit_insufficient`, `provider_rate_limited` 중 하나를 `code`로, 거절한 쪽을 `X-Lumen-Limit-Source: lumen|provider` 헤더로 알린다. 키·사용자 한도 메시지는 사용·예약·한도 크레딧과 초기화 시각을 담고, 조직 풀 잔액은 보여주지 않는다. 상태 코드(호환 429, native 402)와 각 프로토콜의 오류 형식은 그대로다. / A refused inference call carries a stable code and the side that refused it. Key and user limits state used, reserved and limit credits and the reset time; pool balances stay hidden. Statuses and error shapes are unchanged.

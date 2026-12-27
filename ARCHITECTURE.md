@@ -715,9 +715,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "a7685acc5915f27c873649b54966448a6e121803b9e4ad353d723504e5284d30",
-  "reviewed_at": "2026-12-25T10:13:58Z",
-  "summary": "Release 0.6.56; usage rates, limits and refusal codes"
+  "source_sha256": "4786693ee8e42b953c81e4e37a57436d9f675342b197ae9a8e4d053270e3236b",
+  "reviewed_at": "2026-12-27T08:29:15Z",
+  "summary": "Pillow 13.0.0, PyJWT 2.15.1 and certifi 2026.11.20 in the service, SDK and sandbox locks; image inspection, size limits, ownership, flows and stores unchanged; regression tests added"
 }
 ```
 <!-- architecture-review:end -->
