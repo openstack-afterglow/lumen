@@ -35,6 +35,7 @@ from lumen.services.run_store import (
     prepare_segment,
     record_segment_usage,
 )
+from lumen.services.safe_trace import safe_exception_trace
 from lumen.services.usage_breakdown import UsageBreakdown
 
 from . import budgets
@@ -66,6 +67,9 @@ from .media import (
 )
 
 _SEGMENT = "image:1"
+# Before dispatch: no hold and no provider call. After dispatch: the paid result was lost, so the hold stays unknown.
+STORAGE_UNAVAILABLE = "image_storage_unavailable"
+RESULT_STORAGE_FAILED = "image_result_storage_failed"
 _MAX_SOURCE_BYTES = 5 * 1024 * 1024
 _SOURCE_MIMES = {"image/png", "image/jpeg", "image/webp"}
 _OUTPUT_EXTENSIONS = {"image/png": "png", "image/jpeg": "jpg", "image/webp": "webp",
@@ -653,6 +657,10 @@ async def _execute_image_run_inner(run_id: str, *, owner: str, payload: dict, ca
                 extra["additional_sources"] = [await read_source(asset_id) for asset_id in additional_ids]
             if overlay:
                 extra["overlay_data"] = (overlay, *await read_source(payload[f"{overlay}_asset_id"]))
+        if await assets.project_storage_forbidden(payload["project_id"]):
+            await _finish(run_id, status="failed", message_id=None, owner=owner, error_code=STORAGE_UNAVAILABLE,
+                          safe_message="image storage is unavailable; no image was generated")
+            return True
         state = await _image_segment_start(run_id, owner=owner, bound=bound)
         if state in IO_BLOCKED:
             await _finish(run_id, status="canceled", message_id=None, owner=owner, error_code=state, safe_message="image run canceled")
@@ -713,6 +721,16 @@ async def _execute_image_run_inner(run_id: str, *, owner: str, payload: dict, ca
                           error_code="api_key_unauthorized", safe_message="image request is no longer authorized")
         except Exception:
             logger.exception("image run finalization deferred run_id=%s", run_id)
+    except assets.AssetObjectStoreFailed as exc:
+        # Only raised after provider I/O: never regenerate, and _finish leaves the hold unknown.
+        from .execution import logger
+        logger.error("image result storage failed run_id=%s storage_status=%s trace=%s",
+                     run_id, exc.http_status, safe_exception_trace(exc))
+        try:
+            await _finish(run_id, status="failed", message_id=None, owner=owner, error_code=RESULT_STORAGE_FAILED,
+                          safe_message="the image was generated but could not be stored; it was not generated again")
+        except Exception as finish_exc:
+            logger.error("image run finalization deferred run_id=%s trace=%s", run_id, safe_exception_trace(finish_exc))
     except Exception:
         from .execution import logger
         logger.exception("durable image execution failed run_id=%s", run_id)

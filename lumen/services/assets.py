@@ -61,6 +61,7 @@ _CONTROL_OR_PATH = re.compile(r"[\x00-\x1f\x7f/\\]+")
 _BUCKET_BASE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
 _MEDIA_TYPE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$")
 _PROJECT_BUCKET_HASH_LENGTH = 20
+_STORAGE_PROBE_SECONDS = 3
 
 
 class AssetError(ValueError):
@@ -69,6 +70,14 @@ class AssetError(ValueError):
 
 class AssetUnavailable(AssetError):
     """Scanner or object store configuration is incomplete."""
+
+
+class AssetObjectStoreFailed(AssetUnavailable):
+    """The object store refused or failed a write; ``http_status`` is safe to log."""
+
+    def __init__(self, message: str, *, http_status: int | None = None) -> None:
+        super().__init__(message)
+        self.http_status = http_status
 
 
 @dataclass(frozen=True)
@@ -347,6 +356,37 @@ def _client_error_code(exc: ClientError) -> str:
     return str(error.get("Code") or "") if isinstance(error, dict) else ""
 
 
+def _client_error_status(exc: BaseException | None) -> int | None:
+    """HTTP status of the S3 response behind ``exc``, never its message."""
+    while exc is not None:
+        if isinstance(exc, ClientError):
+            status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            return status if isinstance(status, int) else None
+        exc = exc.__cause__
+    return None
+
+
+def _project_bucket_forbidden(project_id: str) -> bool:
+    config = _asset_config()
+    try:
+        _s3_client(config).head_bucket(Bucket=project_bucket_name(str(config["bucket"]), project_id))
+    except ClientError as exc:
+        return _client_error_status(exc) == 403
+    return False
+
+
+async def project_storage_forbidden(project_id: str) -> bool:
+    """Whether storing for this project is certain to fail, from one read-only HeadBucket.
+
+    Only a 403 counts: ``_ensure_bucket`` never writes past it. A missing bucket is created by the
+    later write, and an unreachable or slow store proves nothing, so both let the caller proceed.
+    """
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(_project_bucket_forbidden, project_id), _STORAGE_PROBE_SECONDS)
+    except Exception:
+        return False
+
+
 def _ensure_bucket(client, bucket: str) -> None:
     try:
         client.head_bucket(Bucket=bucket)
@@ -509,7 +549,8 @@ async def _store_inspected_asset(
         await asyncio.to_thread(_put_object, path, config=config, bucket=bucket, key=key, asset=inspected)
     except Exception as exc:
         await _set_status(asset_id, status="failed")
-        raise AssetUnavailable("chat asset object storage is unavailable") from exc
+        raise AssetObjectStoreFailed("chat asset object storage is unavailable",
+                                     http_status=_client_error_status(exc)) from exc
     try:
         return await _set_status(asset_id, status="clean")
     except Exception:
