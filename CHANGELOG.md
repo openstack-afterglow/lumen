@@ -4,6 +4,8 @@
 
 - **마스터 키 교체 명령 / Master key rotation command:** 서비스를 멈춘 상태에서 `python -m lumen.scripts.rotate_master_key`가 `lumen_encryption_key`로 저장된 값과 키 기반 digest를 새 키로 옮긴다. `--check`, `--apply`, `--verify`가 있고, 바뀐(swapped) 키 파일은 거부하며, Galera에서는 `--commit-per-batch`가 필요하다. 절차와 롤백은 `docs/master-key-rotation.md`에 있다. 서비스 동작은 바뀌지 않는다. / An offline command moves everything stored under `lumen_encryption_key` to a new key, with check, apply and verify modes. It refuses swapped key files and requires batch commits on Galera. See `docs/master-key-rotation.md`. Service behaviour does not change.
 - **DB 영향 / Database impact:** 스키마 변경 없음; 명령을 실행할 때만 데이터가 다시 암호화된다. / No schema change; data is re-encrypted only when the command is run.
+- **이미지 저장 실패 구분 / Image storage failures:** 이미지 생성 뒤 S3가 저장을 거부하면(예: HeadBucket 403) 채팅에는 일반 실패만, run에는 `provider_result_unknown`만 남았다. 이제 run과 `generate_image` 도구가 `image_result_storage_failed`로 끝난다. 다시 생성하지 않고 예약은 이전처럼 `unknown`이다. 유료 호출 전에 읽기 전용 HeadBucket을 한 번 보내 403이면 예약·호출 없이 `image_storage_unavailable`로 끝낸다. S3 권한과 버킷 생성 규칙은 바뀌지 않았다. / A store refusal after generation now ends the run and the chat tool with `image_result_storage_failed` (no regeneration; the hold stays `unknown`). One read-only HeadBucket before the paid call ends the run with `image_storage_unavailable`, without a hold or provider call, only on a 403.
+- **DB 영향 / Database impact:** 없음 / None.
 
 ## 0.6.56 — 2026-12-25
 

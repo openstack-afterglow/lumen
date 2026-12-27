@@ -369,6 +369,8 @@ Asset storage uses one service-owned S3 credential across deterministic project 
 
 Ceph RGW clients use SigV4 path-style requests and calculate request/response checksums only when required. Restrict the service credential and network path to Lumen-owned asset buckets; browser and API clients never receive it.
 
+**Image storage refusals.** A run that ends with `image_storage_unavailable` got a 403 from HeadBucket before any hold or provider call. `image_result_storage_failed` means the provider had already generated the image: the worker logs `image result storage failed` with `storage_status` and code locations only, the image bytes are lost, and the `unknown` hold needs the usual provider-invoice reconciliation. In both cases check the Lumen service identity's access to the project's bucket and who owns that bucket. Lumen does not create or write a bucket after a 403. Each of these runs counts once as `error` in the usage rates, including the one that never reached a provider.
+
 ### 설치된 Python plugin 승인
 
 `[lumen.plugin_config]` 또는 `PLUGIN_CONFIG` JSON은 설치된 distribution **이름·버전**, entry-point kind/name 승인 목록과 실제 선택을 정의한다. `0.6.9` candidate의 `lumen.conf.example` allowlist는 plugin API/MCP/memory/tools/skills `0.1.1`, database `0.1.2` cohort와 일치한다. 명시적 allowlist를 쓰는 운영자는 API·worker 이미지와 승인 버전을 함께 갱신해야 하며, 불일치하면 시작을 중단한다. 외부 plugin은 `lumen-plugin-api` 공개 계약에만 의존해 wheel을 만들고(`uv build --wheel <package-dir>`), 별도 conformance kit(`lumen-plugin-api[testing]`)로 검증한 뒤 승인된 배포 환경의 API와 worker 이미지 **모두**에 설치한다. Wheel 변경은 이미지와 allowlist/config 동시 변경 및 프로세스 재시작이 필요하며, `/v1/plugin-bindings` POST는 Python 패키지 설치가 아니다. 임의 사용자 업로드/온라인 installer는 없다.

@@ -402,6 +402,8 @@ Media 비용은 admission-frozen 가격·선택 기준·실제 usage에 margin�
 
 온라인 image·TTS·STT에서 provider가 추론 이전에 요청을 거절하면(상태 400, 401, 403, 404, 413, 415, 422, 429) run은 `failed`/`provider_rejected`로 끝나고 예약은 같은 transaction에서 0원으로 정산된다. 다른 실패(5xx, 연결 오류, 결과 불명)는 이전처럼 `provider_result_unknown`이고 hold는 `unknown`으로 남는다. 동기 compat·native audio 응답은 거절의 provider 상태를 호출자 상태로 옮긴다: 400·413·415·422는 400 `invalid_request_error`, 429는 429 `rate_limit_error`, 401·403·404(운영자의 credential·모델 설정 문제)는 502 `api_error`이며 메시지는 `upstream provider rejected the request (HTTP <상태>)` 형태다. Native 비동기 run은 같은 메시지로 `run.failed`를 기록한다. Provider가 거절된 미디어 요청에 과금하는지는 검증하지 않았으므로 청구서와 대조한다.
 
+Image run은 저장소 실패를 따로 구분한다. 생성 전 버킷 확인이 403이면 `failed`/`image_storage_unavailable`이며 예약과 provider 호출이 없다. 생성 후 오브젝트 저장이 실패하면 `failed`/`image_result_storage_failed`이고 hold는 `unknown`으로 남으며 다시 생성하지 않는다. 채팅의 `generate_image` 도구 결과도 같은 `error_code`를 쓴다. 동기 compat 응답은 이전처럼 HTTP 500 `api_error`이고 메시지만 구체적이다. Batch 항목은 hold가 `unknown`이면 계속 `provider_result_unknown`으로 표시한다.
+
 ## Provider identity와 catalog 순서
 
 Provider `name`은 표시 이름, `api_provider`는 공개 API 요청의 `provider`/`X-Lumen-Provider` 선택자, `provider_type`은 실행 transport다. 관리자 provider POST/PATCH는 `name`, `api_provider`, `sort_order`를 지원하고 model POST/PATCH는 `sort_order`를 지원한다. 선택자는 소문자 영문자로 시작하는 1~40자의 소문자·숫자·`_`·`-` 식별자로 정규화되며 순서는 bool/float/string이 아닌 `0..2147483647` 정수다. 표시 이름은 공백만일 수 없다. Metadata-only PATCH는 API Base, auth mode, 암호화 credential, 가격, capability, 활성 상태 및 ID를 덮어쓰지 않는다. 기존 active-run mutation fence는 계속 적용된다.

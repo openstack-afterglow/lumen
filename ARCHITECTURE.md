@@ -1,5 +1,7 @@
 # Lumen Architecture
 
+Every image run sends one read-only HeadBucket (3-second cap) before committing its hold. Only a 403, which `_ensure_bucket` never writes past, ends the run as `image_storage_unavailable` without a hold or provider call; a missing bucket, another error or a timeout proceeds. An object-store failure after generation ends it as `image_result_storage_failed`: recorded usage is kept, the hold becomes `unknown`, and nothing is generated again. The chat tool forwards only these two child codes, with its own fixed text; every other child failure stays `image_tool_failed`. Scanner, database and lost-worker failures stay `provider_result_unknown`.
+
 ## Overview
 
 Lumen은 owned provider transport(`provider_client` + private Bifrost converter), LangGraph/LangChain agent runtime, 대화·durable run journal, server-managed tool/skill/memory, usage ledger와 provider secret을 소유하는 독립 AI 채팅 서비스다. Afterglow는 제품 UI와 인증된 BFF를 소유하고, Lumen은 `/v1` API와 실제 실행·영속성을 소유한다.
@@ -715,9 +717,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "897b9167d8de7a3ffb16cc557d8eff0e619a11df8d9cd3bb5cc127d5a6c73cbd",
-  "reviewed_at": "2026-12-26T18:30:48Z",
-  "summary": "Offline master-key rotation tool, its tests, runbook and vault body-hash helper, ported onto 0.6.56; key inventory rechecked with migration 048; no runtime behaviour change"
+  "source_sha256": "a0d66f1c16c34388a20f87dac7231d96f4515ff6b6d84d187f383452d1050d94",
+  "reviewed_at": "2026-12-27T08:14:41Z",
+  "summary": "Offline master-key rotation tool, its tests, runbook and vault body-hash helper, merged with the image storage probe from dev; no runtime behaviour change"
 }
 ```
 <!-- architecture-review:end -->
