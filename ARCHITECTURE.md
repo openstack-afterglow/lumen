@@ -717,9 +717,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "4b5546ce25e96c252abd4a65fcf1db7918da8c8f4927edcccca8a74a8bee9ab8",
-  "reviewed_at": "2026-12-26T18:30:47Z",
-  "summary": "Image storage: read-only 403 probe before the hold and a distinct result-storage failure, ported onto 0.6.56 dispatch and usage-rate metering; no schema change"
+  "source_sha256": "a0d66f1c16c34388a20f87dac7231d96f4515ff6b6d84d187f383452d1050d94",
+  "reviewed_at": "2026-12-27T08:14:41Z",
+  "summary": "Offline master-key rotation tool, its tests, runbook and vault body-hash helper, merged with the image storage probe from dev; no runtime behaviour change"
 }
 ```
 <!-- architecture-review:end -->

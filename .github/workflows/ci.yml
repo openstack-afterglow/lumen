@@ -209,6 +209,7 @@ jobs:
           --health-interval 2s --health-timeout 5s --health-retries 50 --health-start-period 5s
     env:
       DATABASE_URL: mysql+aiomysql://lumen:lumen@127.0.0.1:3306/lumen
+      LUMEN_TEST_ADMIN_DATABASE_URL: mysql+aiomysql://root:root@127.0.0.1:3306/lumen
       REDIS_URL: redis://127.0.0.1:6379/0
       LUMEN_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
     steps:

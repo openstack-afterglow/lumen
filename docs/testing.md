@@ -1,5 +1,9 @@
 # 테스트
 
+## Master key rotation (Unreleased, 2026-12-27)
+
+`test-passed` on `c436ef1` (0.6.56), macOS, CPython 3.12, throwaway data only: `tests/test_rotate_master_key.py` 53 passed. `lumen-test integration -k "master_key_rotation or schema_snapshot or vault"` 18 passed on MariaDB 11 and again on 10.11, both with a disposable pgvector server in `LUMEN_TEST_POSTGRES_URL`; CI does not set that variable, so the PostgreSQL cases are skipped there. The unmarked suite had 9,429 passed and 11 failed, all in `tests/test_bifrost_runtime.py` and identical on the base. A real Galera cluster was not tested: its detection uses a stubbed `wsrep_on`. Not `live-verified`.
+
 ## Image storage refusals (Unreleased, 2026-12-27)
 
 Port onto `c436ef1` (0.6.56), macOS, CPython 3.12, disposable MariaDB 11 and Redis 7: `lumen-test integration -k "image or media or audio or batch_coordinator or usage_rates"` 171 passed. The storage test now also checks that each refused run is counted once as `error` in the usage rates and that the tool replay does not count it again. The unmarked suite had 9,380 passed and 12 failed: the 11 `tests/test_bifrost_runtime.py` cases below, which fail identically on `c436ef1`, and `test_root_wheel_contains_kolla_shared_data`, which passes once `uv` is on `PATH`. Not `live-verified`.
