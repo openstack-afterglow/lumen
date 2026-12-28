@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, 
 from fastapi.responses import StreamingResponse
 from sqlalchemy.exc import SQLAlchemyError
 
+from lumen.api.image_delivery import image_response
 from lumen.api.refusals import count_refusal, credit_refused
 from lumen.auth import Principal, credential_authority_snapshot, ensure_scopes, require_scopes
 from lumen.models.api_requests import ImageEditRequest, ImageGenerationRequest
@@ -16,6 +17,7 @@ from lumen.services import assets, credit, image_gallery
 from lumen.services.conversation_store import ChatStorageUnavailable
 from lumen.services.durable_runs import errors as durable_errors
 from lumen.services.durable_runs.images import admit_image_run, svg_author_scope
+from lumen.services.image_previews import Variant
 from lumen.services.providers.errors import ProviderValidationError
 
 router = APIRouter()
@@ -142,20 +144,19 @@ async def share_image_run(
         raise image_error(exc) from exc
 
 
-@router.get("/chat/images/gallery/{run_id}/assets/{asset_id}", response_class=StreamingResponse)
+@router.get("/chat/images/gallery/{run_id}/assets/{asset_id}", response_class=StreamingResponse,
+            responses={304: {"description": "The cached representation is current"}})
 async def download_gallery_image(
     run_id: UUID,
     asset_id: UUID,
+    variant: Variant | None = Query(default=None, description="WebP thumb (512 px) or preview (1600 px)"),
+    if_none_match: str | None = Header(default=None),
     principal: Principal = Depends(require_scopes("native:runs:read")),
 ):
     """Stream one authorized generated output, never an input or unrelated asset."""
     try:
-        download = await image_gallery.open_asset(principal, run_id=str(run_id), asset_id=str(asset_id))
-    except (durable_errors.DurableRunError, assets.AssetError, SQLAlchemyError) as exc:
+        asset = await image_gallery.find_asset(principal, run_id=str(run_id), asset_id=str(asset_id))
+        return await image_response(asset, variant=variant, if_none_match=if_none_match,
+                                    headers={"Content-Security-Policy": "default-src 'none'; sandbox"})
+    except (durable_errors.DurableRunError, assets.AssetError, ChatStorageUnavailable, SQLAlchemyError) as exc:
         raise image_error(exc) from exc
-    return StreamingResponse(download.chunks(), media_type=download.mime_type, headers={
-        "Cache-Control": "private, no-store",
-        "Content-Length": str(download.size_bytes),
-        "Content-Security-Policy": "default-src 'none'; sandbox",
-        "X-Content-Type-Options": "nosniff",
-    })

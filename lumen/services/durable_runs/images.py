@@ -20,7 +20,7 @@ from lumen.crypto import encrypt_chat_content
 from lumen.models.billing import Payer
 from lumen.models.chat_assets import ChatAsset, ChatRunAsset
 from lumen.models.chat_runs import ChatModelCallReservation, ChatRun, ChatRunProvider, ChatRunSegment
-from lumen.services import assets, credit
+from lumen.services import assets, credit, image_previews
 from lumen.services.provider_metadata import UsageCost
 from lumen.services.providers import image_transport, routing
 from lumen.services.providers.credentials import execution_identity
@@ -667,6 +667,7 @@ async def _execute_image_run_inner(run_id: str, *, owner: str, payload: dict, ca
             return True
         if state == "unknown":
             raise DurableRunProviderResultUnknown("image provider result cannot be replayed")
+        fresh_outputs: list[tuple[str, bytes]] = []
         if state == "started":
             try:
                 generated = await image_transport.generate_images(route, prompt=payload["prompt"],
@@ -700,9 +701,13 @@ async def _execute_image_run_inner(run_id: str, *, owner: str, payload: dict, ca
                     if gif_pixels > image_transport.GIF_LIMITS["max_total_pixels"]:
                         raise DurableRunProviderResultUnknown("provider GIF result exceeds the frame pixel budget")
                 stored_ids.append(stored["id"])
+                fresh_outputs.append((stored["id"], image_bytes))
             await _image_checkpoint(run_id, owner=owner, asset_ids=stored_ids,
                                     usage=generated.usage, svg_usage=generated.svg_usage)
         await _settle_image(run_id, owner=owner)
+        if fresh_outputs:
+            # Before completion is visible so the first view finds them; it cannot change the run's outcome.
+            await image_previews.prewarm(fresh_outputs, user_id=payload["user_id"], project_id=payload["project_id"])
         canceled = await _cancel_requested(run_id)
         await _finish(run_id, status="canceled" if canceled else "completed", message_id=None, owner=owner,
                       error_code="canceled" if canceled else None, safe_message="image run canceled" if canceled else None)
