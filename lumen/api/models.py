@@ -482,6 +482,7 @@ class ModelResponse(BaseModel):
     catalog_entry: dict | None = None
     provider_sort_order: int = 0
     sort_order: int = 0
+    display_order: int | None = None
     display_name: str | None
     is_active: bool
     tiers: list[ModelTierMembership] = Field(default_factory=list)

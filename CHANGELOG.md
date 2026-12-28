@@ -18,6 +18,8 @@
 - **이미지 저장 실패 구분 / Image storage failures:** 이미지 생성 뒤 S3가 저장을 거부하면(예: HeadBucket 403) 채팅에는 일반 실패만, run에는 `provider_result_unknown`만 남았다. 이제 run과 `generate_image` 도구가 `image_result_storage_failed`로 끝난다. 다시 생성하지 않고 예약은 이전처럼 `unknown`이다. 유료 호출 전에 읽기 전용 HeadBucket을 한 번 보내 403이면 예약·호출 없이 `image_storage_unavailable`로 끝낸다. S3 권한과 버킷 생성 규칙은 바뀌지 않았다. / A store refusal after generation now ends the run and the chat tool with `image_result_storage_failed` (no regeneration; the hold stays `unknown`). One read-only HeadBucket before the paid call ends the run with `image_storage_unavailable`, without a hold or provider call, only on a 403.
 - **DB 영향 / Database impact:** 없음 / None.
 
+- **모델 선택 순서 / Model picker order:** 공급자별 수동 순서를 우선하고, 미설정 목록은 티어 및 모델 버전·스냅샷 순으로 표시한다. `display_order`로 조회와 관리자 재정렬 기준을 통일했다. / Preserve administrator order; otherwise show higher-tier and newer models first. Read and reorder against the same `display_order`. No migration.
+
 ## 0.6.56 — 2026-12-25
 
 - **거절 이유와 한도 코드 / Refusals that say which limit:** 추론 호출이 거절되면 `api_key_monthly_limit`, `api_key_weekly_limit`, `user_monthly_limit`, `user_weekly_limit`, `domain_credit_insufficient`, `provider_rate_limited` 중 하나를 `code`로, 거절한 쪽을 `X-Lumen-Limit-Source: lumen|provider` 헤더로 알린다. 키·사용자 한도 메시지는 사용·예약·한도 크레딧과 초기화 시각을 담고, 조직 풀 잔액은 보여주지 않는다. 상태 코드(호환 429, native 402)와 각 프로토콜의 오류 형식은 그대로다. / A refused inference call carries a stable code and the side that refused it. Key and user limits state used, reserved and limit credits and the reset time; pool balances stay hidden. Statuses and error shapes are unchanged.

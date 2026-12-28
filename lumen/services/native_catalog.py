@@ -260,14 +260,16 @@ def native_catalog() -> dict:
 
 
 def catalog_response(provider_type: str | None = None) -> dict:
+    from lumen.services.model_display_order import order_catalog_entries
+
     catalog = native_catalog()
     if provider_type is not None and provider_type not in NATIVE_PROVIDER_TYPES:
         raise ValueError("unsupported_provider_type: choose openai, anthropic, gemini or perplexity")
-    return {
+    return copy.deepcopy({
         "schema_version": catalog["schema_version"],
         "catalog_version": catalog["catalog_version"],
         "providers": [
-            {"provider_type": key, **copy.deepcopy(record)}
+            {**record, "provider_type": key, "models": order_catalog_entries(record["models"])}
             for key, record in catalog["providers"].items() if provider_type is None or key == provider_type
         ],
-    }
+    })

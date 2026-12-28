@@ -1690,3 +1690,22 @@ async def test_leftover_non_protocol_base_can_be_repaired_then_activated(provide
     assert repaired["api_base"] is None
     activated = await repository.update_provider(1, {"is_active": True})
     assert activated["is_active"] is True
+
+
+async def test_automatic_catalog_order_is_the_first_reorder_baseline(provider_db, admin_client, monkeypatch):
+    add_provider, add_model, _ = provider_db
+    monkeypatch.setattr(repository, "_model_public", pricing._model_public)
+    add_provider(provider_type="gemini")
+    add_model("gemini-3.1-flash-lite-image", model_id=11, model_kind="image")
+    add_model("gemini-3-pro-image", model_id=12, model_kind="image")
+    response = await admin_client.get("/v1/chat/models?model_kind=image")
+    assert response.status_code == 200, response.text
+    assert [(row["id"], row["sort_order"], row["display_order"]) for row in response.json()] == [(12, 0, 1), (11, 0, 2)]
+    assert [(row["model_id"], row["display_order"]) for row in await routing.list_api_models(model_kind="image")] == [(12, 1), (11, 2)]
+    response = await admin_client.post("/v1/admin/models/reorder", json={
+        "provider_id": 1, "expected_model_ids": [12, 11], "model_ids": [11, 12],
+    })
+    assert response.status_code == 204, response.text
+    response = await admin_client.get("/v1/admin/models")
+    assert [(row["id"], row["sort_order"], row["display_order"]) for row in response.json()] == [(11, 0, 1), (12, 1, 2)]
+    assert [row["model_id"] for row in await routing.list_api_models(model_kind="image")] == [11, 12]
