@@ -5,11 +5,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import uuid
 from copy import deepcopy
 from dataclasses import dataclass, replace
 from datetime import UTC
 from decimal import Decimal
+from time import monotonic
 
 from sqlalchemy import select, text
 from sqlalchemy.exc import IntegrityError
@@ -66,6 +68,8 @@ from .media import (
     with_fresh_media_dispatch,
 )
 
+# Not ``logger``: the executor's error paths import execution's logger under that name, which makes it local there.
+_timing_log = logging.getLogger(__name__)
 _SEGMENT = "image:1"
 # Before dispatch: no hold and no provider call. After dispatch: the paid result was lost, so the hold stays unknown.
 STORAGE_UNAVAILABLE = "image_storage_unavailable"
@@ -594,6 +598,7 @@ async def execute_image_run(run_id: str, *, owner: str, payload: dict, capabilit
 async def _execute_image_run_inner(run_id: str, *, owner: str, payload: dict, capability_snapshot: dict, pricing_snapshot: dict) -> bool:
     """Execute a claimed run; recovering a started segment never invokes provider again."""
     from .execution import _finish
+    began = monotonic()
     factory = _factory()
     async with factory() as session:
         persisted = (await session.execute(select(ChatRunSegment.status).where(
@@ -669,6 +674,7 @@ async def _execute_image_run_inner(run_id: str, *, owner: str, payload: dict, ca
             raise DurableRunProviderResultUnknown("image provider result cannot be replayed")
         fresh_outputs: list[tuple[str, bytes]] = []
         if state == "started":
+            dispatched = monotonic()
             try:
                 generated = await image_transport.generate_images(route, prompt=payload["prompt"],
                              size=pricing_snapshot["size"], quality=pricing_snapshot["quality"],
@@ -681,6 +687,7 @@ async def _execute_image_run_inner(run_id: str, *, owner: str, payload: dict, ca
                 await _finish(run_id, status="failed", message_id=None, owner=owner, error_code="provider_rejected",
                               safe_message=rejection_message(rejected))
                 return True
+            received = monotonic()
             outputs = generated.images
             if len(outputs) != pricing_snapshot["count"]:
                 raise DurableRunProviderResultUnknown("provider returned a different image count")
@@ -704,10 +711,14 @@ async def _execute_image_run_inner(run_id: str, *, owner: str, payload: dict, ca
                 fresh_outputs.append((stored["id"], image_bytes))
             await _image_checkpoint(run_id, owner=owner, asset_ids=stored_ids,
                                     usage=generated.usage, svg_usage=generated.svg_usage)
+            stored_at = monotonic()
         await _settle_image(run_id, owner=owner)
         if fresh_outputs:
             # Before completion is visible so the first view finds them; it cannot change the run's outcome.
             await image_previews.prewarm(fresh_outputs, user_id=payload["user_id"], project_id=payload["project_id"])
+            _timing_log.info("image run timing run_id=%s preflight_ms=%d provider_ms=%d store_ms=%d settle_preview_ms=%d bytes=%d",
+                        run_id, (dispatched - began) * 1000, (received - dispatched) * 1000, (stored_at - received) * 1000,
+                        (monotonic() - stored_at) * 1000, sum(len(data) for _asset_id, data in fresh_outputs))
         canceled = await _cancel_requested(run_id)
         await _finish(run_id, status="canceled" if canceled else "completed", message_id=None, owner=owner,
                       error_code="canceled" if canceled else None, safe_message="image run canceled" if canceled else None)

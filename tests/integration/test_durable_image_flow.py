@@ -97,6 +97,10 @@ async def test_durable_image_settlement_and_unknown_recovery(monkeypatch):
             assert source_image is None and source_mime is None
             return images.image_transport.ImageResult([(_PNG, "image/png")])
         monkeypatch.setattr(images.image_transport, "generate_images", provider_call)
+        prewarmed = []
+        async def record_prewarm(outputs, *, user_id, project_id):
+            prewarmed.append([data for _asset_id, data in outputs])
+        monkeypatch.setattr(images.image_previews, "prewarm", record_prewarm)
         request = {"model_id": str(model_id), "prompt": "A cobalt cube", "size": "1024x1024", "quality": "high", "n": 1}
         gallery_reader = {"auth_type": "keystone", "credential_class": "keystone", "domain_id": project_id,
                           "gallery_domain_id": project_id, "project_id": "another-project", "user_id": "member"}
@@ -144,6 +148,7 @@ async def test_durable_image_settlement_and_unknown_recovery(monkeypatch):
                    payload={**request, "user_id": user_id, "project_id": project_id},
                    capability_snapshot=capability, pricing_snapshot=frozen)
         assert invoked == ["A cobalt cube"]
+        assert prewarmed == [[_PNG]]  # previews of the fresh output, rendered before completion was published
         response = await queries.owned_run_response(run_id=first.run_id, user_id=user_id, project_id=project_id)
         assert response.status == "completed" and response.run_kind == "image"
         assert len(response.output_assets) == 1
@@ -185,6 +190,7 @@ async def test_durable_image_settlement_and_unknown_recovery(monkeypatch):
                    payload={**request, "prompt": "A teal tree", "user_id": user_id, "project_id": project_id},
                    capability_snapshot=capability, pricing_snapshot=frozen)
         assert invoked == ["A cobalt cube"]
+        assert len(prewarmed) == 1  # recovery has no bytes and renders nothing
         async with factory() as session:
             run = (await session.execute(select(ChatRun).where(ChatRun.id == second.run_id))).scalar_one()
             reservation = (await session.execute(select(ChatModelCallReservation).where(
