@@ -4,6 +4,8 @@
 
 ## Image gallery access
 
+Image responses are cacheable only by the caller's own browser (`private, max-age=3600`, `Vary` on credential headers). Lumen decides visibility again on every request, including a conditional one, before answering 200 or 304. A browser that already received an image can keep showing it from its cache for up to one hour after it is unshared or deleted or the viewer loses access; a saved copy cannot be recalled in any case. Renditions (`?variant=thumb|preview`) sit beside the source in the same private project bucket and are reachable only through the same authorized routes. Rendering decodes stored bytes in a separate, resource-limited process.
+
 The PDF asset inspector and managed fetch retain their existing bounds and error handling with pypdf 7.4.2. pypdf also enforces its own page-tree depth bound; exceeding it is an inspection or extraction failure. The independently installed default-tools plugin requires pypdf >=7.4.2,<8.
 
 Only the owner in the originating project can toggle a completed image run. An explicit share exposes its prompt, options, model, captured Keystone owner name, per-run usage and clean generated outputs to other ordinary readers in the exact Keystone project domain. Reserved Personal and Accounts domains cannot publish or read organization shares. Restricted credentials never gain cross-project access through this route. No gallery operation reads a caller-supplied domain, looks up another user's profile, or broadens the ordinary asset endpoint. Each stream request rechecks publication or exact owner and project, output linkage and clean status; private cache headers prevent reuse after unsharing. A recipient may still retain an already-downloaded image.
