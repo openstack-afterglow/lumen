@@ -1,6 +1,7 @@
 """Operator access records must not expose request targets or credentials."""
 
 import logging
+import re
 
 import pytest
 from fastapi import FastAPI
@@ -8,6 +9,12 @@ from fastapi.responses import JSONResponse
 from httpx import ASGITransport, AsyncClient
 
 from lumen.request_logging import RequestLoggingMiddleware
+
+
+def _without_duration(message: str) -> str:
+    stripped, count = re.subn(r" duration_ms=\d+$", "", message)
+    assert count == 1
+    return stripped
 
 
 async def test_access_log_records_route_status_without_sensitive_request_data(caplog):
@@ -34,7 +41,7 @@ async def test_access_log_records_route_status_without_sensitive_request_data(ca
             failed = await client.get("/v1/fail/secret-conversation")
 
     assert [accepted.status_code, missing.status_code, failed.status_code] == [202, 404, 500]
-    assert [record.getMessage() for record in caplog.records] == [
+    assert [_without_duration(record.getMessage()) for record in caplog.records] == [
         "http request method=POST route=/v1/conversations/{conversation_id}/completions status=202",
         "http request method=GET route=<unmatched> status=404",
         "http request method=GET route=/v1/fail/{conversation_id} status=500",
@@ -66,7 +73,7 @@ async def test_access_log_distinguishes_incomplete_response_from_success(caplog)
             await middleware(scope, receive, send)
 
     assert messages[0]["status"] == 202
-    assert [(record.getMessage(), record.exc_info) for record in caplog.records] == [
+    assert [(_without_duration(record.getMessage()), record.exc_info) for record in caplog.records] == [
         ("http request method=POST route=<unmatched> status=incomplete", None),
     ]
     assert "private upstream response" not in caplog.text
