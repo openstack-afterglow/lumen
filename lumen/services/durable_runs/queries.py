@@ -48,6 +48,16 @@ async def owned_run_cancel_scopes(*, run_id: str, project_id: str, user_id: str)
         return cancel_run_scopes(run, payload)
 
 
+def _output_asset(asset: ChatAsset) -> dict:
+    url = f"/v1/assets/{asset.id}/download"
+    output = {"asset_id": asset.id, "mime_type": asset.mime_type, "size_bytes": asset.size_bytes, "download_url": url}
+    if asset.mime_type.startswith("image/"):
+        metadata = asset.media_metadata or {}
+        output.update(width=metadata.get("width"), height=metadata.get("height"),
+                      thumbnail_url=f"{url}?variant=thumb", preview_url=f"{url}?variant=preview")
+    return output
+
+
 async def owned_run_response(*, run_id: str, project_id: str, user_id: str) -> ChatRunResponse:
     factory = _factory()
     async with factory() as session:
@@ -65,11 +75,7 @@ async def owned_run_response(*, run_id: str, project_id: str, user_id: str) -> C
                        ChatAsset.status == "clean")
                 .order_by(ChatRunAsset.created_at, ChatAsset.id)
             )).scalars().all()
-            output_assets = [
-                {"asset_id": asset.id, "mime_type": asset.mime_type,
-                 "size_bytes": asset.size_bytes, "download_url": f"/v1/assets/{asset.id}/download"}
-                for asset in rows
-            ]
+            output_assets = [_output_asset(asset) for asset in rows]
         return ChatRunResponse(
             run_id=run.id,
             model_name=run.model_name if run.run_kind == "image" else None,

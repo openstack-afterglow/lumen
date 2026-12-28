@@ -64,7 +64,10 @@ Each section lists the fields of one component schema referenced by this group's
 | `mime_type` | string | yes | — | Mime Type |
 | `width` | integer \| null | no | — | Width |
 | `height` | integer \| null | no | — | Height |
+| `size_bytes` | integer | yes | — | Size Bytes |
 | `url` | string | yes | — | Url |
+| `thumbnail_url` | string | yes | — | Thumbnail Url |
+| `preview_url` | string | yes | — | Preview Url |
 
 ### GalleryItem
 

@@ -41,6 +41,12 @@ ORDER BY bound_credits DESC;
 
 Decide each row from evidence, never by age. Compare its time, model and token usage with the provider's usage report. If the provider charged, settle the same event with that usage (`stateless_credit.settle`); if it provably did not, release it (`stateless_credit.finish(event_id, uncertain=False)`). Where the evidence is missing, leave the hold and raise the affected limit instead. Both functions take the wallet and pool locks and refresh the pool's reserved total; do not edit the rows by SQL. The table does not store the model or the upstream request ID, so matching is by time and user. An admin route that lists these holds and records a reasoned settlement or release would make this routine; it is not part of this change.
 
+## Image renditions, caching and timing
+
+No migration or new setting. Each generated raster image gets two WebP renditions next to its source object (`chat-assets/<id>.thumb-v1.webp`, `.preview-v1.webp`), typically a few percent of the source size; count them in bucket quota. Older images are rendered by the first request for them, so the first gallery view after an upgrade is slower once. A failed store is logged as `image preview not stored` and the image is still served. Rollback needs nothing: an older release ignores the extra objects.
+
+The API access line ends with `duration_ms=` (a streaming response counts its whole life). The media worker logs `image run timing run_id=… preflight_ms= provider_ms= store_ms= settle_preview_ms= bytes=` for each successful run: `provider_ms` is the provider call, the rest is Lumen. Queueing before the claim is `chat_runs.created_at` against the worker's `durable chat run claimed` line.
+
 ## Image gallery and chat image generation (047)
 
 Apply additive migration 047 using the normal stopped-writer backup and migration procedure before starting the API and online media workers. Existing runs stay private. Native image generation and editing accept `share` (default `false`) and optional client-supplied `style` metadata; `style` is not sent to the provider. Choose sharing only for organization-project content suitable for other members. Use `GET /v1/chat/images/gallery?view=mine` to recover completed runs in the current project, or `view=shared` for organization shares. Continue with the returned opaque `next` token as `before`. Sharing and unsharing affect the whole run, including every generated image.

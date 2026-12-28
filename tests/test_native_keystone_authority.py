@@ -1752,3 +1752,14 @@ def _organization_row_precheck_needs_no_database(monkeypatch):
     from lumen.services import mcp_settings
 
     monkeypatch.setattr(mcp_settings, "check_oauth_management", AsyncMock(return_value=None))
+
+
+async def test_request_reads_system_grants_once(native_directory):
+    """Token validation and current-authority binding must not both walk the system grants."""
+    start = len(native_directory.state.requests)
+    info = auth.validate_token(OWNER_TOKEN, project_id=PROJECT_ID)
+    await auth._refresh_token_authority(info)
+
+    groups = [path for method, path, _ in native_directory.state.requests[start:]
+              if method == "GET" and path == f"/v3/users/{OWNER_ID}/groups"]
+    assert len(groups) == 1 and info["is_system_admin"] is False

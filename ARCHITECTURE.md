@@ -33,6 +33,8 @@ Settled usage components and reservations use each attempted route's rates and a
 
 Migration 047 adds nullable publication domain and owner label fields to `chat_runs`, and adds owner and organization keyset indexes. Gallery reads project encrypted intent, settled usage and clean output asset links; they do not copy prompt, asset or ledger rows. Only completed runs are visible, including for stream requests. The existing Keystone authority lookup already loads the project domain and user: it supplies the gallery's publication eligibility and owner label without extra directory queries. The gallery never substitutes payer domain for visibility authority.
 
+Image renditions (`services/image_previews.py`) are derived S3 objects, not assets: `<object_key>.thumb-v1.webp` (512 px, q80) and `.preview-v1.webp` (1600 px, q85) in the asset's bucket under the same encryption settings, with no database row or migration. A bounded child process renders them. The image worker renders both from the bytes in memory after settlement and before publishing completion (best effort, 20 s bound, cannot change the run's outcome or hold); any other image asset is rendered on its first `?variant=` request. A missing or unrenderable rendition serves the original (animated sources always), and a transient render failure is sent `no-store`. `api/image_delivery.py` serves both download routes after the usual ownership/visibility check: strong `ETag` from the asset's immutable SHA-256, 304 without storage I/O, `Cache-Control: private, max-age=3600` and `Vary` on credential headers. Assets have no object cleanup today; a future cleanup must delete the derived keys with their source. Gallery reads stay authorization-per-request; there are no signed or public image URLs.
+
 Ordinary chat exposes `generate_image` through the native built-in tool selection. The tool uses a deterministic media-run idempotency key and dispatches to `online_media` with the original payer, key and credential attenuation. The normal image worker validates a live originating chat before committing the media credit hold and provider I/O. Chat journals the resulting owned asset through canonical `image` parts (or `file` if dimensions are unavailable); the media ledger settles once, separately from text usage. Protocol v2 retains its approval boundary. Explicitly budgeted agent runs do not use the separate media hold.
 
 ### Dashboard Agent Vault
@@ -719,9 +721,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "e9d52ffdc7293b5fa45abf87c2870515f6c7ccfa82339d930022f4c966018961",
-  "reviewed_at": "2026-12-27T12:20:56Z",
-  "summary": "Reviewed PDF service and default-tools extraction, asset inspection, dependency constraints and generated-PDF tests; retained application limits and documented pypdf 7 page-tree depth behaviour."
+  "source_sha256": "e1da43aac9601ce011de1ea35ab41d4750522f11342443ce610849356c9d9386",
+  "reviewed_at": "2026-12-28T09:18:14Z",
+  "summary": "image_previews/image_delivery, asset·gallery routes, auth system-grant dedup, run timing log 검토; ARCHITECTURE·operations·security·afterglow-integration·CHANGELOG 갱신, migration 없음"
 }
 ```
 <!-- architecture-review:end -->

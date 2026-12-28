@@ -42,6 +42,15 @@ async def test_gallery_privacy_keyset_and_owned_output_stream(monkeypatch):
         return assets.AssetDownload(body=io.BytesIO(b"png"), name=row.original_name, mime_type=row.mime_type, size_bytes=3)
 
     monkeypatch.setattr(assets, "_open_object", open_object)
+
+    async def no_derived(*_args, **_kwargs):
+        return None
+
+    async def discard(*_args):
+        return None
+
+    monkeypatch.setattr(assets, "open_derived_object", no_derived)
+    monkeypatch.setattr(assets, "write_derived_object", discard)
     try:
         async with factory() as session, session.begin():
             for run_id, user, run_project, share, status in (
@@ -89,7 +98,12 @@ async def test_gallery_privacy_keyset_and_owned_output_stream(monkeypatch):
             assert item["usage"]["total_tokens"] == 30 and Decimal(item["usage"]["cost_usd"]) == Decimal("0.04")
             assert [image["url"] for image in item["images"]] == [output]
             downloaded = await client.get(output)
-            assert downloaded.content == b"png" and downloaded.headers["cache-control"] == "private, no-store"
+            assert downloaded.content == b"png" and downloaded.headers["cache-control"] == "private, max-age=3600"
+            cached = await client.get(output, headers={"If-None-Match": downloaded.headers["etag"]})
+            assert cached.status_code == 304 and not cached.content
+            # An undecodable source still serves its original bytes, which a browser must not keep.
+            unrendered = await client.get(output, params={"variant": "thumb"})
+            assert unrendered.content == b"png" and unrendered.headers["cache-control"] == "private, no-store"
             assert (await client.get(f"{gallery}/{shared}/assets/{input_id}")).status_code == 404
             assert (await client.get(f"{gallery}/{private}/assets/{output_id}")).status_code == 404
             assert (await client.put(f"{shares}/{shared}/share", json={"shared": False})).status_code == 404

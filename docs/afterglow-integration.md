@@ -525,6 +525,24 @@ Native Run의 실행 과정을 실시간으로 수신하기 위해 SSE 스트림
 
 ---
 
+### 7.5 생성 이미지 표시 (썸네일·미리보기·캐시)
+
+완료 대기는 `GET /v1/runs/{run_id}` 반복 조회 대신 §7.2의 SSE를 쓴다. 이벤트는 커밋 뒤 약 0.1초 안에 전달되고 인증은 연결당 한 번이다. `run.completed`를 받으면 `GET /v1/runs/{run_id}`를 한 번 읽는다.
+
+| 화면 | URL | 내용 |
+|---|---|---|
+| 갤러리 카드·목록 | `thumbnail_url` | WebP, 긴 변 512px |
+| 상세·생성 직후 결과 | `preview_url` | WebP, 긴 변 1600px(원본보다 키우지 않음) |
+| 내려받기·편집 입력 | `url` / `download_url` | 생성된 원본 |
+
+- 갤러리(`GET /v1/chat/images/gallery`)의 image 항목: `asset_id`, `mime_type`(원본), `width`, `height`, `size_bytes`, `url`, `thumbnail_url`, `preview_url`.
+- Run(`GET /v1/runs/{run_id}`)의 이미지 `output_assets`: `asset_id`, `mime_type`, `size_bytes`, `download_url`, `width`, `height`, `thumbnail_url`, `preview_url`.
+- 경로 형식은 `…/assets/{asset_id}?variant=thumb|preview`(갤러리), `/v1/assets/{asset_id}/download?variant=…`(자산)이다. BFF 접두사는 소비자가 붙인다.
+- 응답 형식은 `Content-Type`으로 판단한다. 보통 `image/webp`이고, SVG·GIF·animation처럼 변형할 수 없으면 원본 형식이 온다. 요청한 `mime_type`과 같다고 가정하지 않는다.
+- 카드는 `width`/`height`로 자리를 먼저 잡는다. 값이 없으면(vector 등) 기본 비율을 쓴다.
+- 이미지 응답은 `private, max-age=3600`과 `ETag`를 보낸다. 브라우저 cache를 쓰려면 `fetch`에 `cache: 'no-store'`를 주지 않는다. BFF는 `If-None-Match`를 upstream에 전달하고 Lumen의 `Cache-Control`·`ETag`·`Vary`를 덮어쓰지 않아야 304가 동작한다.
+- 부분 이미지(partial image) streaming은 지원하지 않는다. `stream`·`partial_images`는 422다.
+
 ## 8. 사용량 집계 및 API Key 월간 한도 (Credit Quota)
 
 ### 8.1 월간 한도 및 집계 규칙
