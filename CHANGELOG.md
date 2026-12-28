@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **모델 선택 순서 / Model picker order:** 공급자별 수동 순서를 우선하고, 미설정 목록은 티어 및 모델 버전·스냅샷 순으로 표시한다. `display_order`로 조회와 관리자 재정렬 기준을 통일했다. / Preserve administrator order; otherwise show higher-tier and newer models first. Read and reorder against the same `display_order`. No migration.
+
 ## 0.6.49 — 2026-12-19 (release preparation; not deployed)
 
 - **Gemini 카탈로그 / Gemini catalog `2026-12-18.1`:** `gemini-helium`과 Perplexity `google/gemini-helium`을 추가했다. `gemini-live-1`은 기존 Bidi 오디오 경로, `gemini-decision-2`는 Decisions 경로에서 사용한다. Decision 2의 `noul`은 0과 1도 허용하며 Decision 1의 범위는 유지한다. `gemini-transcribe-live-1`은 스트리밍 전사 정보만 등록한다. / Adds Helium, Live 1, Decision 2 and catalog-only live transcription; existing model selections do not change.

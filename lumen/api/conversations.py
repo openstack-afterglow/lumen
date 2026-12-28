@@ -40,6 +40,7 @@ class AvailableModel(BaseModel):
     catalog_entry: dict | None = None
     provider_sort_order: int = 0
     sort_order: int = 0
+    display_order: int | None = None
     tiers: list[dict] = Field(default_factory=list)
     role_defaults: list[str] = Field(default_factory=list)
     model_kind: Literal["text", "image", "tts", "stt", "realtime", "embedding", "decision"] = "text"
@@ -96,6 +97,7 @@ async def list_available_models(
                 "catalog_entry": m.get("catalog_entry"),
                 "provider_sort_order": m.get("provider_sort_order", 0),
                 "sort_order": m.get("sort_order", 0),
+                "display_order": m.get("display_order"),
                 "tiers": m.get("tiers", []),
                 "role_defaults": m.get("role_defaults", []),
                 "display_name": m["display_name"],

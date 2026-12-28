@@ -17,6 +17,7 @@ from lumen.models.chat_db import ChatModelTierMember, LlmModel, LlmProvider
 from lumen.models.chat_runs import ChatRun, ChatRunProvider
 from lumen.services.bifrost_runtime import BIFROST_VERSION
 from lumen.services.capabilities import provider_capabilities, reasoning_explicitly_unsupported
+from lumen.services.model_display_order import ranked_model_rows
 from lumen.services.provider_metadata import (
     NATIVE_PROVIDER_TYPES,
     bounded_openai_text_model,
@@ -630,12 +631,8 @@ async def list_api_models(*, model_kind: str = "text") -> list[dict]:
                 await session.execute(
                     select(LlmModel, LlmProvider)
                     .join(LlmProvider, LlmModel.provider_id == LlmProvider.id)
-                    .where(
-                        LlmModel.is_active.is_(True),
-                        LlmModel.model_kind == model_kind,
-                        LlmProvider.is_active.is_(True),
-                    )
-                    .order_by(LlmProvider.sort_order, LlmProvider.id, LlmModel.sort_order, LlmModel.id)
+                    .where(LlmProvider.is_active.is_(True))
+                    .order_by(LlmProvider.sort_order, LlmProvider.id, LlmModel.id)
                 )
             ).all()
             return [
@@ -648,10 +645,12 @@ async def list_api_models(*, model_kind: str = "text") -> list[dict]:
                     "provider_type": provider.provider_type,
                     "provider_sort_order": provider.sort_order,
                     "sort_order": model.sort_order,
+                    "display_order": display_order,
                     "required_scopes": _intrinsic_scopes(model, provider),
                 }
-                for model, provider in rows
-                if not is_gemini_decision_model(model.model_name, provider.provider_type) or model_kind == "decision"
+                for model, provider, display_order in ranked_model_rows(rows)
+                if model.is_active and model.model_kind == model_kind
+                and (model_kind == "decision" or not is_gemini_decision_model(model.model_name, provider.provider_type))
             ]
     except OperationalError as exc:
         mark_db_unhealthy()
@@ -838,16 +837,13 @@ async def _active_text_rows(project) -> list:
                 await session.execute(
                     select(LlmModel, LlmProvider)
                     .join(LlmProvider, LlmModel.provider_id == LlmProvider.id)
-                    .where(
-                        LlmModel.is_active.is_(True),
-                        LlmModel.model_kind == "text",
-                        LlmProvider.is_active.is_(True),
-                    )
-                    .order_by(LlmProvider.sort_order, LlmProvider.id, LlmModel.sort_order, LlmModel.id)
+                    .where(LlmProvider.is_active.is_(True))
+                    .order_by(LlmProvider.sort_order, LlmProvider.id, LlmModel.id)
                 )
             ).all()
-            projected = (project(model, provider) for model, provider in rows
-                         if not is_gemini_decision_model(model.model_name, provider.provider_type))
+            projected = (project(model, provider) for model, provider, _ in ranked_model_rows(rows)
+                         if model.is_active and model.model_kind == "text"
+                         and not is_gemini_decision_model(model.model_name, provider.provider_type))
             return [row for row in projected if row is not None]
     except OperationalError as exc:
         mark_db_unhealthy()
