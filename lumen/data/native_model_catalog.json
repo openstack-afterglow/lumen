@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "catalog_version": "2026-12-22.1",
+  "catalog_version": "2026-12-28.1",
   "providers": {
     "openai": {
       "display_name": "OpenAI",
@@ -1718,6 +1718,7 @@
           "display_name": "text-embedding-3-small",
           "status": "active",
           "context_window": null,
+          "max_input_tokens": 8192,
           "max_output_tokens": null,
           "input_modalities": [
             "text"
@@ -1756,6 +1757,7 @@
           "display_name": "text-embedding-3-large",
           "status": "active",
           "context_window": null,
+          "max_input_tokens": 8192,
           "max_output_tokens": null,
           "input_modalities": [
             "text"
@@ -1794,6 +1796,7 @@
           "display_name": "text-embedding-ada-002",
           "status": "active",
           "context_window": null,
+          "max_input_tokens": 8192,
           "max_output_tokens": null,
           "input_modalities": [
             "text"

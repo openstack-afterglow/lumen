@@ -92,7 +92,7 @@ Restart fencing always terminates the old process group after bounded grace, inc
 
 Selected sandboxes have their own `resource.deadline_at`, separate from the run's wall-clock deadline. A budgeted root reserves at most `min(300 s, ceiling/2, pool lifetime, wall time)` so children keep budget. On expiry the controller deletes the Pod with a fenced intent. Only never-started runs (`lease_fence == 0`) fail, and later sandbox calls or new delegations return `sandbox_expired` without reallocation. An already-settled delegation group still replays its joined child results. Code-mode runs with a sandbox-tool selection are refused with 422 `sandbox_code_combination_unsupported` before any hold or provider I/O.
 
-`lumen/services/native_catalog.py` strictly validates the bundled `native_model_catalog.json` for official OpenAI, Anthropic, Gemini and Perplexity routes. Developers update it manually from official pages (procedure in docs). Compatible OpenAI/Anthropic custom endpoints use only administrator model IDs, prices and capability overrides. Stored rates override catalog token and media rates; explicit capability overrides override catalog observations, with conservative defaults otherwise. Admission freezes the effective base, cache and context tiers and the per-model threshold. Legacy `_above_200k` fields remain storage slots, and old snapshots keep their 200000 default. Native discovery annotates authoritative live IDs; subscription modes read the bundled list. Historical models.dev SQL columns stay nullable and are no longer mapped.
+`lumen/services/native_catalog.py` strictly validates the bundled `native_model_catalog.json` for official OpenAI, Anthropic, Gemini and Perplexity routes. Developers update it manually from official pages (procedure in docs). Compatible OpenAI/Anthropic custom endpoints use only administrator model IDs, prices and capability overrides. An embedding entry may publish a per-input `max_input_tokens` with a null context window (OpenAI `text-embedding-3-*`/`ada-002`: 8192); paid embedding holds are bounded from it. Stored rates override catalog token and media rates; explicit capability overrides override catalog observations, with conservative defaults otherwise. Admission freezes the effective base, cache and context tiers and the per-model threshold. Legacy `_above_200k` fields remain storage slots, and old snapshots keep their 200000 default. Native discovery annotates authoritative live IDs; subscription modes read the bundled list. Historical models.dev SQL columns stay nullable and are no longer mapped.
 Official Claude Opus 5.6 and Sonnet 5.6 neutral requests omit sampling inputs and preserve explicit supported effort, without inferred legacy thinking. Native Messages keeps its wire payload unchanged.
 
 
@@ -722,9 +722,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "24e62a8cedd10cd39b29f93a93ea5cacc5b1a1ac0f08c6a5028ecb456fd7abf3",
-  "reviewed_at": "2026-12-28T12:52:25Z",
-  "summary": "release/next 병합 검토: feat/image-speed(이미지 rendition·캐시·timing)와 fix/model-order(display_order) 결합, 충돌은 ARCHITECTURE marker·CHANGELOG뿐, migration 없음"
+  "source_sha256": "26ce8f05023c4298e03edb1f0fb3d4894e6d0fb15dfa02ff68c16f5977172773",
+  "reviewed_at": "2026-12-28T13:18:30Z",
+  "summary": "OpenAI embedding 입력 한도: native_model_catalog.json·native_catalog 검증기·테스트 검토; ARCHITECTURE·operations·CHANGELOG 갱신, migration 없음"
 }
 ```
 <!-- architecture-review:end -->

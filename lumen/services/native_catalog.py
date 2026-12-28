@@ -187,7 +187,11 @@ def validate_catalog(value: object) -> dict:
             _positive_integer(entry["context_window"], "context_window")
             if "max_input_tokens" in entry:
                 _positive_integer(entry["max_input_tokens"], "max_input_tokens", nullable=False)
-                if entry["context_window"] is None or entry["max_input_tokens"] > entry["context_window"]:
+                # OpenAI publishes a per-input limit for embeddings but no context window.
+                if entry["context_window"] is None:
+                    if entry["kind"] != "embedding":
+                        raise ValueError("max_input_tokens requires context_window outside kind=embedding")
+                elif entry["max_input_tokens"] > entry["context_window"]:
                     raise ValueError("max_input_tokens cannot exceed context_window")
             if entry["kind"] == "decision":
                 if provider != "gemini":

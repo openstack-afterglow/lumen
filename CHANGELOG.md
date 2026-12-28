@@ -19,6 +19,7 @@
 - **DB 영향 / Database impact:** 없음 / None.
 
 - **모델 선택 순서 / Model picker order:** 공급자별 수동 순서를 우선하고, 미설정 목록은 티어 및 모델 버전·스냅샷 순으로 표시한다. `display_order`로 조회와 관리자 재정렬 기준을 통일했다. / Preserve administrator order; otherwise show higher-tier and newer models first. Read and reorder against the same `display_order`. No migration.
+- **OpenAI 임베딩 입력 한도 / OpenAI embedding input limit:** `text-embedding-3-small`·`-3-large`·`-ada-002`의 카탈로그에 `max_input_tokens` 8192를 넣었다(catalog `2026-12-28.1`). 새로 등록한 모델의 유료 호출이 422 `embedding input bound unavailable`로 거절되던 문제를 고친다. 8192 토큰을 넘는 입력은 공급자 호출 전에 400이 된다. DB 변경 없음. / Adds the published per-input limit so paid calls on these models can be bounded; longer inputs are refused with 400 before the provider call. No migration.
 
 ## 0.6.56 — 2026-12-25
 

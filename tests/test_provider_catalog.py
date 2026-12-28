@@ -620,3 +620,13 @@ def test_gemini_25_flash_image_catalog_route_passes_validation(size, edit):
     }
     assert image_transport.validate_image_request(route, size=size, quality="auto", n=1, edit=edit) == Decimal("0.039")
     assert image_transport.image_route_ready(route)
+
+
+def test_input_limit_without_a_context_window_is_embedding_only():
+    value = fixture_catalog()
+    entry = value["providers"]["openai"]["models"][0]
+    entry.update(context_window=None, max_input_tokens=8192)
+    with pytest.raises(ValueError, match="requires context_window"):
+        validate_catalog(value)
+    entry["kind"] = "embedding"
+    assert validate_catalog(value)["providers"]["openai"]["models"][0]["max_input_tokens"] == 8192

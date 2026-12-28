@@ -872,6 +872,13 @@ Claude Opus 5.6 and Sonnet 5.6 use always-on adaptive thinking (default effort: 
    and gaps in the change evidence. Source/local tests do not establish provider or
    production acceptance, and a catalog edit does not authorize a deployment.
 
+OpenAI `text-embedding-3-small`, `text-embedding-3-large` and `text-embedding-ada-002`
+declare `max_input_tokens: 8192` (per input, from the
+[embeddings guide](https://developers.openai.com/api/docs/guides/embeddings)) with an
+unpublished (`null`) context window; only `kind=embedding` entries may do this. Paid
+embedding calls size their credit hold from this limit. A compatible (custom `api_base`)
+route does not inherit it and needs `capabilities.context_limit`.
+
 GPT-6.2 Sol and Astra use exact Standard and over-272,000 whole-request tariffs
 from [OpenAI pricing](https://developers.openai.com/api/docs/pricing). Keep
 `max_input_tokens` (922,000) distinct from the 1,050,000-token context window
