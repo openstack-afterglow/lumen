@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from types import SimpleNamespace
 
 import pytest
 from pydantic import ValidationError
@@ -607,3 +608,53 @@ async def test_capability_editor_empty_options_keep_catalog_reasoning(provider_d
     effective = saved.json()["effective_capabilities"]
     assert effective["reasoning_options"] == entry["reasoning_options"]
     assert _validated_reasoning_effort("high", {"capabilities": effective}) == "high"
+
+
+@pytest.mark.parametrize("model", ["text-embedding-3-small", "text-embedding-3-large", "text-embedding-ada-002"])
+async def test_new_openai_embedding_registration_has_an_input_bound_for_paid_calls(
+    provider_db, admin_client, monkeypatch, model,
+):
+    from lumen.services import credit, embeddings, stateless_credit
+
+    add_provider, _, _ = provider_db
+    add_provider(provider_type="openai")
+    monkeypatch.setattr(repository, "_model_public", pricing._model_public)
+    monkeypatch.setattr(routing, "_effective_capabilities", pricing._effective_capabilities)
+    monkeypatch.setattr(routing, "_pricing_aware_capabilities", pricing._pricing_aware_capabilities)
+    created = await admin_client.post("/v1/admin/models", json={
+        "provider_id": 1, "model_name": model, "model_kind": "embedding",
+    })
+    assert created.status_code == 201, created.text
+    response = await admin_client.get("/v1/capabilities", params={
+        "model_id": created.json()["id"], "model_kind": "embedding",
+    })
+    assert response.status_code == 200, response.text
+    assert response.json()["max_input_tokens"] == 8192
+
+    route = await routing.resolve_model_by_id(created.json()["id"], model_kind="embedding")
+    route = {**route, "input_price_per_token": Decimal("0.00000002"), "margin_multiplier": Decimal("1")}
+    bounded = {}
+
+    class Reserved(Exception):
+        pass
+
+    async def authorize(**_kwargs):
+        return None
+
+    async def reserve(**_kwargs):
+        raise Reserved
+
+    def bound(_pricing, *, input_tokens, output_tokens):
+        bounded.update(input_tokens=input_tokens, output_tokens=output_tokens)
+        return Decimal("1")
+
+    monkeypatch.setattr(embeddings, "authorize_new_io", authorize)
+    monkeypatch.setattr(stateless_credit, "reserve", reserve)
+    monkeypatch.setattr(credit, "call_credit_bound", bound)
+    with pytest.raises(embeddings.EmbeddingError) as stopped:
+        await embeddings.embed(
+            route=route, inputs=["a", "b"], user_id="u", project_id="p", api_key_id=None,
+            required_scopes=("embeddings:write",), payer=SimpleNamespace(domain_id=None),
+        )
+    assert isinstance(stopped.value.__cause__, Reserved)  # reached the hold, not the 422
+    assert bounded == {"input_tokens": 16384, "output_tokens": 0}

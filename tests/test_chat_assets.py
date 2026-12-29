@@ -533,12 +533,15 @@ async def test_link_output_assets_rejects_foreign_asset():
 
 
 def test_download_route_streams_owned_asset_without_cross_origin_redirect(asset_client, monkeypatch):
-    async def open_download(**kwargs):
+    async def find_download_asset(**kwargs):
         assert kwargs == {
             "asset_id": "f6d18ec7-c8d8-4db8-9bd7-2dceb0f0f68e",
             "user_id": "user-1",
             "project_id": "project-1",
         }
+        return SimpleNamespace(mime_type="text/csv")
+
+    async def open_object(_asset):
         return assets.AssetDownload(
             body=io.BytesIO(b"name,value\nlatency,12\n"),
             name="분석 report.csv",
@@ -546,7 +549,8 @@ def test_download_route_streams_owned_asset_without_cross_origin_redirect(asset_
             size_bytes=22,
         )
 
-    monkeypatch.setattr(asset_api.assets, "open_download", open_download)
+    monkeypatch.setattr(asset_api.assets, "find_download_asset", find_download_asset)
+    monkeypatch.setattr(asset_api.assets, "open_object", open_object)
     response = asset_client.get("/api/v1/chat/assets/f6d18ec7-c8d8-4db8-9bd7-2dceb0f0f68e/download")
 
     assert response.status_code == 200

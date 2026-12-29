@@ -744,12 +744,17 @@ async def signed_download_url(*, asset_id: str, user_id: str, project_id: str) -
         raise AssetUnavailable("chat asset object storage is unavailable") from exc
 
 
-async def open_download(*, asset_id: str, user_id: str, project_id: str) -> AssetDownload:
-    """Open an owned object for same-origin streaming through the authenticated BFF."""
+async def find_download_asset(*, asset_id: str, user_id: str, project_id: str) -> ChatAsset:
+    """The owned clean asset a download may serve; no object storage I/O."""
     asset = await _owned_asset(asset_id=asset_id, user_id=user_id, project_id=project_id)
     if asset.status != "clean":
         raise AssetError("asset is not available")
-    return await _open_object(asset)
+    return asset
+
+
+async def open_download(*, asset_id: str, user_id: str, project_id: str) -> AssetDownload:
+    """Open an owned object for same-origin streaming through the authenticated BFF."""
+    return await open_object(await find_download_asset(asset_id=asset_id, user_id=user_id, project_id=project_id))
 
 
 async def open_run_input_download(*, asset_id: str, run_id: str, user_id: str, project_id: str) -> AssetDownload:
@@ -768,7 +773,46 @@ async def open_run_input_download(*, asset_id: str, run_id: str, user_id: str, p
     except SQLAlchemyError as exc:
         mark_db_unhealthy()
         raise ChatStorageUnavailable("chat asset을 조회하지 못했습니다") from exc
+    return await open_object(asset)
+
+
+async def open_object(asset: ChatAsset) -> AssetDownload:
+    """Stream the bytes of an asset the caller has already authorized."""
     return await _open_object(asset)
+
+
+async def open_derived_object(asset: ChatAsset, key: str, *, name: str, mime_type: str) -> AssetDownload | None:
+    """An object derived from an authorized asset, or ``None`` when it is not stored or not readable.
+
+    Callers fall back to the asset itself, whose own read reports a broken store.
+    """
+    config = _asset_config()
+    bucket = asset.bucket_name or str(config["bucket"])
+
+    def get_object():
+        return _s3_client(config).get_object(Bucket=bucket, Key=key)
+
+    try:
+        response = await asyncio.to_thread(get_object)
+        body, size = response["Body"], response["ContentLength"]
+    except Exception:
+        return None
+    return AssetDownload(body=body, name=name, mime_type=mime_type, size_bytes=size)
+
+
+async def write_derived_object(asset: ChatAsset, key: str, data: bytes, mime_type: str) -> None:
+    """Store derived bytes beside their asset under the same bucket and encryption policy."""
+    config = _asset_config()
+    bucket = asset.bucket_name or str(config["bucket"])
+
+    def put_object():
+        _s3_client(config).put_object(Bucket=bucket, Key=key, Body=data, **object_parameters(config, mime_type))
+
+    try:
+        await asyncio.to_thread(put_object)
+    except Exception as exc:
+        raise AssetObjectStoreFailed("chat asset object storage is unavailable",
+                                     http_status=_client_error_status(exc)) from exc
 
 
 async def _open_object(asset: ChatAsset) -> AssetDownload:

@@ -450,8 +450,11 @@ def validate_token(token: str, project_id: str = "", target_project_id: str = ""
     conn_p_id = auth_ref.project_id or ""
     if not conn_p_id and not target_p:
         raise HTTPException(status_code=401, detail="Project-scoped Keystone token or explicit admin target required")
-    is_sys_admin = not restricted and _is_system_admin(u_id)
-    if target_p and target_p != conn_p_id and not is_sys_admin:
+    # Both callers bind current authority next, which looks system administration up again and replaces this
+    # value. Look it up here only when a target override needs it, instead of twice on every request.
+    overrides_target = bool(target_p and target_p != conn_p_id)
+    is_sys_admin = overrides_target and not restricted and _is_system_admin(u_id)
+    if overrides_target and not is_sys_admin:
         raise HTTPException(status_code=403, detail="Target project override requires system admin privileges")
     return {
         "user_id": u_id,

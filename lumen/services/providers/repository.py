@@ -10,6 +10,7 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from lumen.crypto import encrypt_llm_provider_billing_admin_key, encrypt_llm_provider_key
 from lumen.db import mark_db_unhealthy
 from lumen.models.chat_db import ChatModelRoleDefault, ChatModelTierMember, LlmModel, LlmProvider
+from lumen.services.model_display_order import order_provider_models, ranked_model_rows
 from lumen.services.provider_metadata import (
     NATIVE_PROVIDER_TYPES,
     direct_provider_route,
@@ -609,13 +610,13 @@ async def list_models(*, active_only: bool = False) -> list[dict]:
             stmt = (
                 select(LlmModel, LlmProvider)
                 .join(LlmProvider, LlmProvider.id == LlmModel.provider_id)
-                .order_by(LlmProvider.sort_order, LlmProvider.id, LlmModel.sort_order, LlmModel.id)
+                .order_by(LlmProvider.sort_order, LlmProvider.id, LlmModel.id)
             )
-            if active_only:
-                stmt = stmt.where(LlmModel.is_active.is_(True))
             rows = (await session.execute(stmt)).all()
             public_models: list[dict] = []
-            for model, provider in rows:
+            for model, provider, display_order in ranked_model_rows(rows):
+                if active_only and not model.is_active:
+                    continue
                 effective_input, effective_output, effective_source, _ = _resolved_base_prices(model, provider)
                 public_models.append(_model_public(
                     model,
@@ -629,6 +630,7 @@ async def list_models(*, active_only: bool = False) -> list[dict]:
                     api_key_configured=any(api_key_source(credential) is not None for account in provider.accounts for credential in account.credentials),
                     api_base=provider.api_base,
                 ))
+                public_models[-1]["display_order"] = display_order
             memberships: dict[int, list[dict]] = {}
             for member in (await session.execute(
                 select(ChatModelTierMember).order_by(ChatModelTierMember.tier, ChatModelTierMember.position)
@@ -738,7 +740,7 @@ async def reorder_models(
             provider, models = await _lock_mutable_route(session, provider_id=provider_id, fence_active_runs=False)
             if provider is None:
                 raise ProviderNotFoundError(f"프로바이더 {provider_id} 를 찾을 수 없습니다")
-            current_ids = [model.id for model in sorted(models, key=lambda model: (model.sort_order, model.id))]
+            current_ids = [model.id for model in order_provider_models(models, provider)]
             if expected_model_ids != current_ids or set(model_ids) != set(current_ids):
                 raise ModelOrderConflictError("모델 순서 또는 목록이 변경되었습니다. 전체 목록을 다시 조회하세요")
             rows_by_id = {model.id: model for model in models}

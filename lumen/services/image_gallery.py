@@ -19,7 +19,6 @@ from lumen.crypto import decrypt_chat_content
 from lumen.models.chat_assets import ChatAsset, ChatRunAsset
 from lumen.models.chat_db import ChatUsageLog
 from lumen.models.chat_runs import ChatRun
-from lumen.services import assets
 from lumen.services.domain_scope import history_domain_id
 from lumen.services.durable_runs.common import _factory
 from lumen.services.durable_runs.errors import DurableRunInputError, DurableRunNotFound
@@ -59,7 +58,10 @@ class GalleryImage(BaseModel):
     mime_type: str
     width: int | None = None
     height: int | None = None
+    size_bytes: int
     url: str
+    thumbnail_url: str
+    preview_url: str
 
 
 class GalleryItem(BaseModel):
@@ -138,10 +140,11 @@ async def _items(session: AsyncSession, runs: list[ChatRun], principal: Principa
     rows = await session.execute(_output_query().where(ChatRun.id.in_(ids)).order_by(ChatAsset.original_name, ChatAsset.id))
     for run_id, asset in rows:
         metadata = asset.media_metadata or {}
+        url = f"/v1/chat/images/gallery/{run_id}/assets/{asset.id}"
         images[run_id].append(GalleryImage(
             asset_id=asset.id, mime_type=asset.mime_type,
-            width=metadata.get("width"), height=metadata.get("height"),
-            url=f"/v1/chat/images/gallery/{run_id}/assets/{asset.id}",
+            width=metadata.get("width"), height=metadata.get("height"), size_bytes=asset.size_bytes,
+            url=url, thumbnail_url=f"{url}?variant=thumb", preview_url=f"{url}?variant=preview",
         ))
     result = []
     for run in runs:
@@ -198,12 +201,12 @@ async def set_shared(principal: Principal, *, run_id: str, shared: bool) -> Gall
         return (await _items(session, [run], principal))[0]
 
 
-async def open_asset(principal: Principal, *, run_id: str, asset_id: str) -> assets.AssetDownload:
+async def find_asset(principal: Principal, *, run_id: str, asset_id: str) -> ChatAsset:
+    """One generated output the caller may see now; no object storage I/O."""
     async with _factory()() as session:
         row = (await session.execute(_output_query().where(
             *_COMPLETE, or_(_owned(principal), _shared(principal)), ChatRun.id == run_id, ChatAsset.id == asset_id,
         ))).one_or_none()
         if row is None:
             raise DurableRunNotFound("image asset not found")
-        asset = row[1]
-    return await assets._open_object(asset)
+        return row[1]

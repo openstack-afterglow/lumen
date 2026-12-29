@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+## 0.6.57 — 2026-12-29
+
+- **이미지 썸네일·미리보기 / Image thumbnails and previews:** 생성 결과마다 완료를 알리기 전에 WebP `thumb`(긴 변 512px)·`preview`(1600px)를 만들어 original 옆 S3 객체로 둔다. 기존 이미지는 첫 요청 때 만든다. `GET /v1/assets/{id}/download`와 갤러리 asset 경로에 `?variant=thumb|preview`를 추가했다. 갤러리 image 항목에 `size_bytes`·`thumbnail_url`·`preview_url`, run `output_assets`에 `width`·`height`·`thumbnail_url`·`preview_url`을 더했다. / WebP renditions are rendered before a run is reported completed and lazily for existing assets; both download routes accept `?variant=`.
+- **이미지 캐시 / Image caching:** 이미지 응답은 `private, no-store` 대신 `private, max-age=3600`, `ETag`, credential header `Vary`를 보내고 `If-None-Match`에 저장소를 읽지 않고 304로 답한다. 공유 해제·삭제 전에 받은 브라우저에는 최대 1시간 남을 수 있다. 이미지가 아닌 asset은 그대로 `no-store`다. / Images are privately cacheable for an hour and revalidate with 304; a browser that already loaded one may keep it that long after unshare or delete.
+- **인증 지연 / Keystone lookups:** `validate_token`의 시스템 관리자 조회는 대상 프로젝트 override가 있을 때만 한다. 뒤의 권한 바인딩이 같은 조회를 다시 하므로 판정은 같고, 웹 요청마다 순차 Keystone 호출이 4회 이상 줄어든다. / The duplicate system-grant walk on every Keystone request is gone; decisions are unchanged.
+- **시간 기록 / Timing:** access log에 `duration_ms`, 이미지 worker에 `image run timing`(preflight·provider·저장·settle+preview) 줄을 더했다. / Access lines carry `duration_ms`; image runs log stage timings.
+- DB migration: none. 새 의존성 없음(Pillow 기존). / No schema or dependency change.
+
 - **PDF 라이브러리 / PDF library:** service pypdf 6.7.3 → 7.4.2; 독립 tools plugin도 7.4.2 이상 8 미만을 요구한다. 기존 페이지·응답 크기 제한은 유지하며 pypdf 7의 더 엄격한 페이지 트리 깊이 제한으로 매우 깊은 문서는 거부될 수 있다. DB 변경 없음. / Upgrade pypdf and require the same fixed minimum for the standalone tools plugin. Existing page and response bounds remain; very deep page trees may now be rejected by pypdf. No database change.
 
 - **의존성 갱신 / Dependency updates:** Pillow 12.1.1 → 13.0.0, PyJWT 2.13.0 → 2.15.1, certifi 2026.7.22 → 2026.11.20(service·SDK·sandbox lock). 다른 패키지 버전, API, 이미지 형식과 크기 제한은 그대로다. / Service, SDK and sandbox locks move to these releases. No other package version, API, accepted image format or size limit changes.
@@ -11,6 +19,9 @@
 - **DB 영향 / Database impact:** 스키마 변경 없음; 명령을 실행할 때만 데이터가 다시 암호화된다. / No schema change; data is re-encrypted only when the command is run.
 - **이미지 저장 실패 구분 / Image storage failures:** 이미지 생성 뒤 S3가 저장을 거부하면(예: HeadBucket 403) 채팅에는 일반 실패만, run에는 `provider_result_unknown`만 남았다. 이제 run과 `generate_image` 도구가 `image_result_storage_failed`로 끝난다. 다시 생성하지 않고 예약은 이전처럼 `unknown`이다. 유료 호출 전에 읽기 전용 HeadBucket을 한 번 보내 403이면 예약·호출 없이 `image_storage_unavailable`로 끝낸다. S3 권한과 버킷 생성 규칙은 바뀌지 않았다. / A store refusal after generation now ends the run and the chat tool with `image_result_storage_failed` (no regeneration; the hold stays `unknown`). One read-only HeadBucket before the paid call ends the run with `image_storage_unavailable`, without a hold or provider call, only on a 403.
 - **DB 영향 / Database impact:** 없음 / None.
+
+- **모델 선택 순서 / Model picker order:** 공급자별 수동 순서를 우선하고, 미설정 목록은 티어 및 모델 버전·스냅샷 순으로 표시한다. `display_order`로 조회와 관리자 재정렬 기준을 통일했다. / Preserve administrator order; otherwise show higher-tier and newer models first. Read and reorder against the same `display_order`. No migration.
+- **OpenAI 임베딩 입력 한도 / OpenAI embedding input limit:** `text-embedding-3-small`·`-3-large`·`-ada-002`의 카탈로그에 `max_input_tokens` 8192를 넣었다(catalog `2026-12-28.1`). 새로 등록한 모델의 유료 호출이 422 `embedding input bound unavailable`로 거절되던 문제를 고친다. 8192 토큰을 넘는 입력은 공급자 호출 전에 400이 된다. DB 변경 없음. / Adds the published per-input limit so paid calls on these models can be bounded; longer inputs are refused with 400 before the provider call. No migration.
 
 ## 0.6.56 — 2026-12-25
 
