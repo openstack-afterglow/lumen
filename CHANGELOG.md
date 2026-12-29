@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.57 — 2026-12-29
+
 - **이미지 썸네일·미리보기 / Image thumbnails and previews:** 생성 결과마다 완료를 알리기 전에 WebP `thumb`(긴 변 512px)·`preview`(1600px)를 만들어 original 옆 S3 객체로 둔다. 기존 이미지는 첫 요청 때 만든다. `GET /v1/assets/{id}/download`와 갤러리 asset 경로에 `?variant=thumb|preview`를 추가했다. 갤러리 image 항목에 `size_bytes`·`thumbnail_url`·`preview_url`, run `output_assets`에 `width`·`height`·`thumbnail_url`·`preview_url`을 더했다. / WebP renditions are rendered before a run is reported completed and lazily for existing assets; both download routes accept `?variant=`.
 - **이미지 캐시 / Image caching:** 이미지 응답은 `private, no-store` 대신 `private, max-age=3600`, `ETag`, credential header `Vary`를 보내고 `If-None-Match`에 저장소를 읽지 않고 304로 답한다. 공유 해제·삭제 전에 받은 브라우저에는 최대 1시간 남을 수 있다. 이미지가 아닌 asset은 그대로 `no-store`다. / Images are privately cacheable for an hour and revalidate with 304; a browser that already loaded one may keep it that long after unshare or delete.
 - **인증 지연 / Keystone lookups:** `validate_token`의 시스템 관리자 조회는 대상 프로젝트 override가 있을 때만 한다. 뒤의 권한 바인딩이 같은 조회를 다시 하므로 판정은 같고, 웹 요청마다 순차 Keystone 호출이 4회 이상 줄어든다. / The duplicate system-grant walk on every Keystone request is gone; decisions are unchanged.
