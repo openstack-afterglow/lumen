@@ -24,6 +24,7 @@ _ROUTERS = {
     "chat_extensions_admin_router": (".extensions", "admin_router"),
     "chat_extensions_user_router": (".extensions", "user_router"),
     "chat_api_keys_router": ".api_keys",
+    "usage_limit_events_router": ".usage_limit_events",
     "chat_mcp_oauth_router": ".mcp_oauth",
 }
 

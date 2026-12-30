@@ -376,6 +376,7 @@ from lumen.api import (
     chat_usage_router,
     chat_workspaces_router,
     claude_gateway,
+    usage_limit_events_router,
 )
 from lumen.api import domain_pools as domain_pool_routes
 from lumen.api import extension_archives as extension_archive_routes
@@ -404,6 +405,7 @@ app.include_router(policy_routes.router, prefix="/v1", tags=["Policy"])
 app.include_router(plugin_routes.admin_router, prefix="/v1", tags=["Plugin Administration"])
 app.include_router(plugin_routes.router, prefix="/v1", tags=["Plugin Catalogue"])
 app.include_router(vault_routes.router, prefix="/v1", tags=["Agent Vault"])
+app.include_router(usage_limit_events_router, prefix="/v1", include_in_schema=False)
 app.include_router(agent_runtime_routes.admin_router, prefix="/v1", tags=["Agent Runtime Administration"])
 app.include_router(agent_runtime_routes.router, prefix="/v1", tags=["Agent Runtime"])
 for router, tag in (

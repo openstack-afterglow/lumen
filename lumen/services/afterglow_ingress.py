@@ -58,3 +58,24 @@ def verify(request: Request, *, keystone_token: str | None) -> bool:
         hashlib.sha256(keystone_token.encode("utf-8")).hexdigest().encode("ascii"), *projects,
     ))
     return hmac.compare_digest(mac, hmac.new(key, payload, hashlib.sha256).hexdigest())
+
+
+def verify_service(request: Request, body: bytes) -> bool:
+    """Whether Afterglow itself, not a person's session, signed this exact request.
+
+    The ``service-v1`` prefix keeps these signatures and those of ``verify`` from standing in for each other.
+    """
+    key = ingress_key()
+    marker = request.headers.getlist("x-lumen-service")
+    signature = _SIGNATURE.fullmatch(marker[0]) if len(marker) == 1 else None
+    if key is None or signature is None:
+        return False
+    timestamp, mac = signature.groups()
+    if abs(int(time()) - int(timestamp)) > _WINDOW_SECONDS:
+        return False
+    path = request.scope.get("raw_path") or request.url.path.encode("utf-8")
+    payload = b"\n".join((
+        b"service-v1", timestamp.encode("ascii"), request.method.upper().encode("ascii"), path,
+        request.scope.get("query_string", b""), hashlib.sha256(body).hexdigest().encode("ascii"),
+    ))
+    return hmac.compare_digest(mac, hmac.new(key, payload, hashlib.sha256).hexdigest())

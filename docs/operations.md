@@ -1,5 +1,22 @@
 # 운영 가이드
 
+## Usage limit notices (migration 049)
+
+Migration 049 adds `usage_limit_events` and `usage_limit_scan` and changes no existing table. Apply it before the new worker starts. Rolling back leaves the tables unused.
+
+- **When.** An online-text worker scans about every 30 seconds (`usage_limit_scan` is a lease, so one worker at a time). It reads the callers that `chat_usage_rates` saw since the last scan and compares the numbers of `GET /v1/usage/rates`. Model requests do no extra work and never wait for it.
+- **Thresholds.** 80 when 80% is used. 100 when the limit is used up, or when Lumen refused a call while at least 80% was used: a call reserves its upper bound first, so use often stops short of the limit while calls are refused. The limit with the least room left is taken as the one that refused.
+- **Once.** The key is limit, period (month or ISO week, UTC), threshold and recipient. A stronger event suppresses a later weaker one. Raising a limit does not reopen a threshold already noticed in that period. A lowered limit is noticed at the owner's next call.
+- **Recipients.** The user for their own limits and personal keys; the domain managers for service keys and the organization pool. Members who used the pool get an event without any number (`used_credits` and `limit_credits` are NULL).
+- **Delivery.** Afterglow signs its requests with `LUMEN_AFTERGLOW_INGRESS_SECRET`, the secret the Vault already needs. Without it (32+ bytes on both sides) events are stored but nobody collects them. An event is offered until it is confirmed, its period ends or seven days pass. Rows are deleted after 90 days.
+
+Undelivered notices:
+
+```sql
+SELECT kind, threshold, COUNT(*), MIN(created_at) FROM usage_limit_events
+WHERE acknowledged_at IS NULL AND created_at >= UTC_TIMESTAMP() - INTERVAL 7 DAY GROUP BY kind, threshold;
+```
+
 ## Usage rates, limits and provider rate limits (migration 048)
 
 Migration 048 adds `chat_usage_rates` and changes no existing table. Apply it with the normal migration procedure before the new API and workers start. Older processes ignore the table; until all of them are replaced, their calls are missing from the rates. Rolling back leaves the table unused.

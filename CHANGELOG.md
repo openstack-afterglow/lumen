@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **사용 한도 알림 이벤트 / Usage limit notices:** 월·주·API 키·조직 크레딧 한도의 80%와 100%를 worker가 요청 경로 밖에서 판정해 한도·기간·단계·수신자마다 한 번만 `usage_limit_events`에 남긴다. Afterglow가 공유 ingress secret으로 서명한 `GET /v1/internal/usage-limit-events`와 `POST …/ack`로 가져가 콘솔·메일로 전달한다. 조직 크레딧의 수치는 관리자용 이벤트에만 들어간다. / A worker evaluates limits outside the request path and stores one event per limit, period, threshold and recipient; Afterglow collects and delivers them. Pool numbers exist only in the managers' event.
+- DB migration: 049 (`usage_limit_events`, `usage_limit_scan`; additive). 새 설정 없음. / Two new tables, no new setting.
+
 ## 0.6.58 — 2026-12-30
 
 - **의존성 보안 / Dependency security:** 서비스·SDK·sandbox 잠금을 갱신했다. Starlette 1.3.1, MCP 1.30.0, cryptography 50.0.0, Soup Sieve 4.0 및 기타 패치 버전을 적용했고 LangGraph 계열의 orjson 의존성을 제거했다. 서비스와 default-tools plugin은 Python 3.11.5 이상이 필요하다. API·DB 스키마 변경 없음. / Update the three locks, remove orjson from the graph and require Python 3.11.5+ for the service and default-tools plugin. See [Dependabot review](docs/security.md#dependabot-review) for the remaining Pillow advisory.
