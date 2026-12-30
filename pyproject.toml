@@ -51,7 +51,7 @@ service = [
     "langgraph==1.2.4",
     # The first versions that no longer depend on orjson.
     "langgraph-sdk>=0.4.16,<0.5",
-    "langsmith>=0.17.0,<1",
+    "langsmith>=0.16.11,<1",
     "langchain-core==1.4.9",
     "langgraph-checkpoint-postgres==3.3.0",
     "psycopg[binary]==3.3.4",

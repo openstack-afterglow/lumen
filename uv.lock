@@ -1154,7 +1154,7 @@ wheels = [
 
 [[package]]
 name = "langsmith"
-version = "0.17.0"
+version = "0.16.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anyio" },
@@ -1172,9 +1172,9 @@ dependencies = [
     { name = "xxhash" },
     { name = "zstandard" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/9f/c8/18d24afc9844eaf12ba127dfe401ef37b4b0626fa8fc0fbdcfe4d796aff1/langsmith-0.17.0.tar.gz", hash = "sha256:fd30b7a7ead0acb29dc519bcb0ecdd77dd7374c264a7c3f5b88f6c8ecf475d20", size = 5269398, upload-time = "2026-12-16T03:02:19.868Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/60/a7/f01f3c20957d3bf83e0eee6073e77f18d60e5a807b446974c58bd6ebc5d4/langsmith-0.16.11.tar.gz", hash = "sha256:49ad5cdb92d95b3252ffc11856a534a581c77d39298a38da519d3167b70f56b2", size = 5210543, upload-time = "2026-12-10T18:00:47.193Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/17/5f/69364d9d403dc6ed7987571e7c93748b204dcb3c0f34e2b7e989b8e8136b/langsmith-0.17.0-py3-none-any.whl", hash = "sha256:70da2b721fe14ee06b7d1a4928a6198c1d3bf3f4d816e68cf6a7f7b2676398f6", size = 1188343, upload-time = "2026-12-16T03:02:17.158Z" },
+    { url = "https://files.pythonhosted.org/packages/68/54/c980d28e7a36ad4dda64d9f4098574a9c0f086afe1be231210efa17825a5/langsmith-0.16.11-py3-none-any.whl", hash = "sha256:5c9e54c838e13e3f4550db6bcdcf6255ede4a38153a09153093f73592ce01726", size = 1111935, upload-time = "2026-12-10T18:00:44.158Z" },
 ]
 
 [[package]]
@@ -1275,7 +1275,7 @@ requires-dist = [
     { name = "langgraph", marker = "extra == 'service'", specifier = "==1.2.4" },
     { name = "langgraph-checkpoint-postgres", marker = "extra == 'service'", specifier = "==3.3.0" },
     { name = "langgraph-sdk", marker = "extra == 'service'", specifier = ">=0.4.16,<0.5" },
-    { name = "langsmith", marker = "extra == 'service'", specifier = ">=0.17.0,<1" },
+    { name = "langsmith", marker = "extra == 'service'", specifier = ">=0.16.11,<1" },
     { name = "lumen-database-mariadb", marker = "extra == 'service'", editable = "plugins/database-mariadb" },
     { name = "lumen-mcp-default", marker = "extra == 'service'", editable = "plugins/mcp-default" },
     { name = "lumen-memory-default", marker = "extra == 'service'", editable = "plugins/memory-default" },

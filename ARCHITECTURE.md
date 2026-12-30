@@ -724,9 +724,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "a258d006ef51aede5b94e1fc764dc2bb450e454bf5933d844eacf01e9b2db905",
-  "reviewed_at": "2026-12-30T03:15:23Z",
-  "summary": "Review all security locks, multipart schema compatibility and umask-independent protected-directory test fixture; no runtime policy changes."
+  "source_sha256": "84358be697e24d70c91ce108d0ac253a22e66f8d7dcb2da552b4c29b4665b0ad",
+  "reviewed_at": "2026-12-30T03:19:22Z",
+  "summary": "Verify minimum orjson-free LangSmith 0.16.11, all dependency floors and scoped multipart and test fixture compatibility."
 }
 ```
 <!-- architecture-review:end -->
