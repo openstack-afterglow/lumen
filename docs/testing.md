@@ -1,6 +1,6 @@
 # 테스트
 
-## Usage limit notices (Unreleased, 2026-12-30)
+## Usage limit notices (0.6.59, 2026-12-30)
 
 On `origin/dev` `775908b` (0.6.58), Linux x86_64, CPython 3.12, disposable MariaDB and Redis 7. `test-passed`: `tests/test_usage_limit_events.py` (thresholds, the refusing limit, periods, eleven rejected signatures, closed routes without a secret). `lumen-test integration -k "usage_limit or usage_rates or schema or orm_declarations or domain_credit or usage_views or worker"` 113 passed on MariaDB 11.8 and again on 10.11. `tests/integration/test_usage_limit_events_db.py` covers one notice for 8,000 refusals, a jump past both thresholds, six concurrent scans, four evaluations without a lease, a failed scan repeated from its position, inherited key limits, manager and member events of a pool, and confirmed, ended and expired events. The unmarked suite had 9,527 passed and 1 failed: `test_root_wheel_contains_kolla_shared_data`, which passes with `uv` on `PATH`. Not `live-verified`; no request was sent to a deployed Afterglow.
 
