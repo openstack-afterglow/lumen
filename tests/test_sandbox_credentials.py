@@ -378,8 +378,9 @@ async def test_controller_closes_providers_after_drain_even_preflight_failure(mo
 @pytest.mark.parametrize("fault", [None, "symlink", "parent-link", "mode", "owner", "oversized", "parent-mode"])
 def test_protected_password_uses_real_files_and_nofollow(tmp_path, monkeypatch, fault):
     root = tmp_path / "controller"
+    root.mkdir(mode=0o700)
     directory = root / "drover"
-    directory.mkdir(parents=True, mode=0o700)
+    directory.mkdir(mode=0o700)
     path = directory / "password"
     path.write_bytes(b"password")
     path.chmod(0o600)

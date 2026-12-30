@@ -724,9 +724,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "0ed97d6681dd08a5b30bd630a07cd5cf13bf7a615b8d6e69d64d9a926175acdb",
-  "reviewed_at": "2026-12-30T03:09:37Z",
-  "summary": "Review security dependency floors and all three locks, preserved multipart upload schema, and residual Pillow exposure."
+  "source_sha256": "a258d006ef51aede5b94e1fc764dc2bb450e454bf5933d844eacf01e9b2db905",
+  "reviewed_at": "2026-12-30T03:15:23Z",
+  "summary": "Review all security locks, multipart schema compatibility and umask-independent protected-directory test fixture; no runtime policy changes."
 }
 ```
 <!-- architecture-review:end -->
