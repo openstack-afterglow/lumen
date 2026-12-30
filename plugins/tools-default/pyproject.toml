@@ -6,8 +6,8 @@ build-backend = "hatchling.build"
 name = "lumen-tools-default"
 version = "0.1.1"
 description = "Default Lumen tools plugin: builtin conversation tools, custom HTTP tools, and managed search/fetch/advisor"
-requires-python = ">=3.11"
-dependencies = ["lumen-plugin-api==0.1.1", "jsonschema==4.26.0", "beautifulsoup4>=4.12", "pypdf>=7.4.2,<8"]
+requires-python = ">=3.11.5"
+dependencies = ["lumen-plugin-api==0.1.1", "jsonschema==4.26.0", "beautifulsoup4>=4.12", "soupsieve>=4.0,<5", "pypdf>=7.4.2,<8"]
 
 [project.entry-points."lumen.tools"]
 default-tools = "lumen_tools_default:create_plugin"

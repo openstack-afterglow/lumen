@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.6.58 — 2026-12-30
+
+- **의존성 보안 / Dependency security:** 서비스·SDK·sandbox 잠금을 갱신했다. Starlette 1.3.1, MCP 1.30.0, cryptography 50.0.0, Soup Sieve 4.0 및 기타 패치 버전을 적용했고 LangGraph 계열의 orjson 의존성을 제거했다. 서비스와 default-tools plugin은 Python 3.11.5 이상이 필요하다. API·DB 스키마 변경 없음. / Update the three locks, remove orjson from the graph and require Python 3.11.5+ for the service and default-tools plugin. See [Dependabot review](docs/security.md#dependabot-review) for the remaining Pillow advisory.
+
 ## 0.6.57 — 2026-12-29
 
 - **이미지 썸네일·미리보기 / Image thumbnails and previews:** 생성 결과마다 완료를 알리기 전에 WebP `thumb`(긴 변 512px)·`preview`(1600px)를 만들어 original 옆 S3 객체로 둔다. 기존 이미지는 첫 요청 때 만든다. `GET /v1/assets/{id}/download`와 갤러리 asset 경로에 `?variant=thumb|preview`를 추가했다. 갤러리 image 항목에 `size_bytes`·`thumbnail_url`·`preview_url`, run `output_assets`에 `width`·`height`·`thumbnail_url`·`preview_url`을 더했다. / WebP renditions are rendered before a run is reported completed and lazily for existing assets; both download routes accept `?variant=`.

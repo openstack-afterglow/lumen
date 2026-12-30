@@ -19,6 +19,9 @@ dev = [
     "ruff>=0.7.0",
 ]
 
+[tool.uv]
+constraint-dependencies = ["setuptools>=84.1.0", "urllib3>=2.8.0,<3"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["lumen_sdk"]
 

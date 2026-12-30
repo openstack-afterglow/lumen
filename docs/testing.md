@@ -1,5 +1,9 @@
 # 테스트
 
+## Dependabot remediation (2026-12-30)
+
+`test-passed` on `chore/deps-security` (`d7b12ce`, CPython 3.12, `neo` arm64; no deploy): frozen service lock with service/dev and plugin testing extras; `pytest -q -m "not integration and not system" tests` **9,502 passed**. The `lumen-test integration -q` run used disposable MariaDB 10.11 and Redis 7 (**947 passed, 7 skipped**); `lumen-test system -q` built and tested the disposable process stack (**40 passed**). Both Compose projects were unique to this run. SDK frozen suite **145 passed**; five plugin suites **110 passed, 1 skipped**; standalone sandbox frozen suite on macOS **89 passed, 21 skipped**. Bifrost `go test -mod=readonly ./...` and the host child build, service/SDK `ruff check`, `uv lock --check` for all three locks, and working/staged architecture checks passed. The protected-file fixture now creates both directories with mode `0700`, so it also passes on Linux with a group-writable default umask, without changing the runtime check.
+
 ## pypdf 7.4.2 (Unreleased)
 
 On `origin/dev` `0a5fe98`, macOS arm64, CPython 3.12.13, generated PDFs only: `test-passed` 110 focused cases covering assets, fetchers, the default tools plugin and PDF compatibility. Normal text, metadata, page and character bounds, encrypted and truncated input, deep and cyclic page trees are covered; depth 200 is refused under pypdf's depth limit while depth 50 succeeds. `ruff check tests/test_pypdf_compatibility.py` passed. The non-integration/system suite had 9,463 passed, 11 failed, 994 deselected; all failures were in `test_bifrost_runtime.py`. With the `origin/dev` manifests and lock restored temporarily in the same worktree and an isolated environment, the same file had the identical 11 failures and 3 passed. No integration, container or deployed verification was performed.
