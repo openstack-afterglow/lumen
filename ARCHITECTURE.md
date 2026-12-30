@@ -620,6 +620,8 @@ Published stable `v0.6.2`는 0.6.1의 Redis5·database plugin0.1.1 recovery를 �
 
 ## Security boundaries
 
+- **Dependency security:** FastAPI 0.133과 MCP 1.30은 패치된 Starlette 1.3.1을 사용한다. 독립 sandbox lock도 같은 Starlette/cryptography 하한을 적용한다. LangGraph SDK·Postgres saver·LangSmith의 전이 orjson을 제거했다. 서비스 및 default-tools는 Soup Sieve 4.0의 Python 3.11.5 하한을 따른다. [Dependabot 검토](docs/security.md#dependabot-review)에 잠금별 취약 범위 대조와 Pillow `ImageMath` 잔여 위험을 기록한다.
+
 - **Principal**: Keystone token, scoped ordinary API key와 expiring legacy-device API key를 `Principal`로 정규화하고 current service authority를 검증한다. 여러 credential은 400이지만 동일 API key의 `X-API-Key` + Bearer 중복은 허용한다. Key는 project에 고정되고 verified system owner도 key를 global admin으로 만들지 않는다. Custom gateway는 credential kind와 fixed scope를 추가 검사한다. Key/admin management와 Gateway approval은 Keystone-only; 다른 native management는 service editor/destructive action과 ownership을 검사한다.
 - **Authentication I/O scheduling**: async Keystone dependency는 동기 validation을 bounded Starlette thread pool에서 기다린다. Token rescope/target project/admin 판정은 유지하며 cache/fail-open을 추가하지 않는다.
 - **Target project**: Keystone connection project와 logical target project를 분리하며 다른 target은 검증된 system admin만 지정할 수 있다. Gateway approval은 현재 authenticated user/project에 grant를 묶는다.
@@ -722,9 +724,9 @@ Architecture is a living snapshot, not a historical plan. 작업 전 이 파일�
 ```json
 {
   "schema_version": 1,
-  "source_sha256": "b533511f6000df5abc3872235738e68b307672fc01c500efe32e89bfa22fd9d7",
-  "reviewed_at": "2026-12-29T12:51:24Z",
-  "summary": "Release 0.6.57; image renditions, model display order, embedding input limit and dependency updates since 0.6.56"
+  "source_sha256": "0ed97d6681dd08a5b30bd630a07cd5cf13bf7a615b8d6e69d64d9a926175acdb",
+  "reviewed_at": "2026-12-30T03:09:37Z",
+  "summary": "Review security dependency floors and all three locks, preserved multipart upload schema, and residual Pillow exposure."
 }
 ```
 <!-- architecture-review:end -->

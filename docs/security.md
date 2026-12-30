@@ -2,6 +2,12 @@
 
 > **0.6.10 candidate integration — unverified, not deployed.** These are source-defined security boundaries. Dated or passing receipts retained from the original account/private-runtime branch or published baseline apply only to those original sources, not this integrated candidate. No checks were run for this documentation integration.
 
+## Dependabot review
+
+2026-12-30 GitHub API의 열린 경고 247건을 `origin/dev`와 이 변경의 세 잠금 파일에 대조했다. 135건(pypdf·Pillow·PyJWT·certifi)은 `origin/dev` 버전이 이미 취약 범위 밖이고, 61건(LiteLLM·aiohttp·filelock·multidict)은 `origin/dev` 그래프에 패키지가 없다. 이번 변경은 47건을 패치 버전으로 올리고, 수정 릴리스가 없는 orjson 3건은 LangGraph SDK·Postgres saver·LangSmith를 orjson을 설치하지 않는 릴리스로 바꿔 제거한다. GitHub 경고를 무시하거나 해제하지 않았다. 기본 브랜치에 반영되기 전 GitHub의 표시와 이 소스의 결과는 다를 수 있다.
+
+- **잔여 #246 — [GHSA-rr9w-vmjp-9cg9](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9):** Pillow 13.0.0 (최신 릴리스)에 영향이 있고 패치 릴리스는 아직 없다. 이 문제는 Pillow `ImageMath`의 정수 나눗셈 또는 나머지 연산을 호출해야 발생한다. Lumen의 이미지 헤더/검사/미리보기 경로는 `ImageMath` 또는 사용자 수식 계산을 호출하지 않으므로 현재 코드에서 해당 연산에 도달하는 경로를 찾지 못했다. 기존 형식·픽셀·프로세스 한계는 변경하지 않았다. Pillow의 패치가 릴리스되면 잠금을 올리고 이미지 검사를 다시 실행한다.
+
 ## Image gallery access
 
 Image responses are cacheable only by the caller's own browser (`private, max-age=3600`, `Vary` on credential headers). Lumen decides visibility again on every request, including a conditional one, before answering 200 or 304. A browser that already received an image can keep showing it from its cache for up to one hour after it is unshared or deleted or the viewer loses access; a saved copy cannot be recalled in any case. Renditions (`?variant=thumb|preview`) sit beside the source in the same private project bucket and are reachable only through the same authorized routes. Rendering decodes stored bytes in a separate, resource-limited process.
