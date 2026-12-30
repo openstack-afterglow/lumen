@@ -395,6 +395,20 @@ async def _serve() -> None:
         if purged:
             logger.info("purged expired usage rate rows count=%d", purged)
 
+    async def purge_usage_limit_events() -> None:
+        from lumen.services import usage_limit_events
+
+        purged = await usage_limit_events.purge_expired()
+        if purged:
+            logger.info("purged expired usage limit notices count=%d", purged)
+
+    async def scan_usage_limits() -> None:
+        from lumen.services import usage_limit_events
+
+        created = await usage_limit_events.scan()
+        if created:
+            logger.info("usage limit notices created count=%d", created)
+
     async def expire_inputs() -> None:
         expired_run_ids = await expire_pending_inputs()
         if expired_run_ids:
@@ -437,6 +451,8 @@ async def _serve() -> None:
         auxiliary_jobs = [
             _Maintenance("temp_purge", purge_temp, interval=3_600),
             _Maintenance("usage_rate_purge", purge_usage_rates, interval=3_600),
+            _Maintenance("usage_limit_purge", purge_usage_limit_events, interval=3_600),
+            _Maintenance("usage_limit_scan", scan_usage_limits, interval=15.0),
             _Maintenance("workspace_reconcile", reconcile_workspaces, interval=1.0),
             _Maintenance("input_expiry", expire_inputs, interval=1.0),
             _Maintenance("realtime_expiry", expire_realtime, interval=60.0),

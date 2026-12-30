@@ -1463,14 +1463,14 @@ CREATE TABLE `chat_usage_logs` (
   UNIQUE KEY `event_id` (`event_id`),
   KEY `idx_chat_usage_api_key_id` (`api_key_id`,`id`),
   KEY `idx_chat_usage_api_key_created` (`api_key_id`,`created_at`),
-  KEY `idx_chat_usage_api_key_cost` (`api_key_id`,`created_at`,`source`,`credited_cost`),
   KEY `idx_chat_usage_run_id` (`run_id`),
   KEY `idx_chat_usage_provider_account` (`provider_account_id`,`created_at`),
   KEY `idx_chat_usage_project_created` (`project_id`,`created_at`),
   KEY `idx_chat_usage_user_created` (`user_id`,`created_at`),
   KEY `idx_chat_usage_domain_created` (`domain_id`,`created_at`),
   KEY `idx_chat_usage_payer_domain_created` (`payer_domain_id`,`created_at`),
-  KEY `idx_chat_usage_payer_user_created` (`payer_user_id`,`created_at`)
+  KEY `idx_chat_usage_payer_user_created` (`payer_user_id`,`created_at`),
+  KEY `idx_chat_usage_api_key_cost` (`api_key_id`,`created_at`,`source`,`credited_cost`)
 ) ENGINE=InnoDB;
 
 CREATE TABLE `chat_usage_rates` (
@@ -1836,6 +1836,34 @@ CREATE TABLE `memory_vault_weekly_exports` (
   `exported_at` datetime(6) NOT NULL,
   PRIMARY KEY (`scope_key`),
   KEY `idx_memory_vault_week_scope` (`user_id`,`domain_id`,`project_key`,`week_key`)
+) ENGINE=InnoDB;
+
+CREATE TABLE `usage_limit_events` (
+  `id` bigint NOT NULL AUTO_INCREMENT,
+  `kind` varchar(24) NOT NULL,
+  `subject_id` varchar(64) NOT NULL,
+  `period_start` date NOT NULL,
+  `threshold` smallint NOT NULL,
+  `recipient_user_id` varchar(64) NOT NULL DEFAULT '',
+  `domain_id` varchar(64) DEFAULT NULL,
+  `label` varchar(100) DEFAULT NULL,
+  `used_credits` decimal(18,8) DEFAULT NULL,
+  `limit_credits` decimal(18,8) DEFAULT NULL,
+  `resets_at` datetime DEFAULT NULL,
+  `created_at` datetime(6) NOT NULL,
+  `acknowledged_at` datetime(6) DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_usage_limit_event` (`kind`,`subject_id`,`period_start`,`threshold`,`recipient_user_id`),
+  KEY `idx_usage_limit_event_pending` (`acknowledged_at`,`id`),
+  KEY `idx_usage_limit_event_created` (`created_at`),
+  CONSTRAINT `ck_usage_limit_event_threshold` CHECK (`threshold` in (80,100))
+) ENGINE=InnoDB;
+
+CREATE TABLE `usage_limit_scan` (
+  `id` smallint NOT NULL,
+  `lease_until` datetime(6) NOT NULL,
+  `scanned_until` datetime(6) NOT NULL,
+  PRIMARY KEY (`id`)
 ) ENGINE=InnoDB;
 
 CREATE TABLE `user_wallets` (

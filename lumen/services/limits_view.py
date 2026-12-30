@@ -29,7 +29,7 @@ REQUEST_LIMITS = {"rpm": None, "tpm": None, "enforced": False}
 _PROVIDER_LIMIT_KINDS = ("text", "embedding")
 
 
-async def _user_statuses(session, user_id: str) -> tuple[list[LimitStatus], quota_policy.SystemQuota]:
+async def user_statuses(session, user_id: str) -> tuple[list[LimitStatus], quota_policy.SystemQuota]:
     """The person's own ceilings. An unlimited one keeps its real usage and ``limit=None``."""
     system = await quota_policy.get_system_quota(session, user_id)
     wallet = await session.get(UserWallet, user_id)
@@ -47,16 +47,26 @@ async def _user_statuses(session, user_id: str) -> tuple[list[LimitStatus], quot
     ], system
 
 
-async def _personal_key_statuses(session, key, system: quota_policy.SystemQuota) -> list[LimitStatus]:
+async def personal_key_statuses(session, key, system: quota_policy.SystemQuota) -> list[LimitStatus]:
     pending = await domain_credit.pending(session, None, actor_user_id=key.owner_user_id, api_key_id=key.id,
                                           user_funded=True)
     return await credit.key_limit_statuses(session, key, pending, monthly_default=system.monthly,
                                            weekly_default=system.weekly)
 
 
-async def _service_key_statuses(session, key) -> list[LimitStatus]:
+async def service_key_statuses(session, key) -> list[LimitStatus]:
     pending = await domain_credit.pending(session, key.owner_domain_id, api_key_id=key.id)
     return await credit.key_limit_statuses(session, key, pending)
+
+
+async def pool_status(session, domain_id: str) -> LimitStatus | None:
+    pool = await session.get(DomainCreditPool, domain_id)
+    if pool is None:
+        return None
+    session.expunge(pool)
+    if pool.period_start != domain_credit.current_period():
+        pool.monthly_used_credits = Decimal(0)
+    return credit.domain_limit_status(pool, await domain_credit.pending(session, domain_id))
 
 
 async def _keys(session, owner, kind: str, api_key_id: int | None):
@@ -71,21 +81,18 @@ async def _keys(session, owner, kind: str, api_key_id: int | None):
 
 async def _view_statuses(session, view: UsageView, api_key_id: int | None) -> list[LimitStatus]:
     if view.domain_id is None:
-        statuses, system = await _user_statuses(session, view.user_id)
+        statuses, system = await user_statuses(session, view.user_id)
         for key in await _keys(session, ChatApiKey.owner_user_id == view.user_id, "personal", api_key_id):
             statuses += [status.named(key.name or key.key_prefix)
-                         for status in await _personal_key_statuses(session, key, system)]
+                         for status in await personal_key_statuses(session, key, system)]
         return statuses
     statuses = []
-    pool = await session.get(DomainCreditPool, view.domain_id)
+    pool = await pool_status(session, view.domain_id)
     if pool is not None:
-        session.expunge(pool)
-        if pool.period_start != domain_credit.current_period():
-            pool.monthly_used_credits = Decimal(0)
-        statuses.append(credit.domain_limit_status(pool, await domain_credit.pending(session, view.domain_id)))
+        statuses.append(pool)
     # As in the per-key usage of this view, a key is named by its id only.
     for key in await _keys(session, ChatApiKey.owner_domain_id == view.domain_id, "service", api_key_id):
-        statuses += await _service_key_statuses(session, key)
+        statuses += await service_key_statuses(session, key)
     return statuses
 
 
@@ -95,11 +102,11 @@ async def _caller_statuses(session, *, user_id: str, api_key_id: int, payer: Pay
     if key is None:
         raise credit.ChatStorageUnavailable("chat DB 오류")
     if payer.domain_id is not None:
-        found = await _service_key_statuses(session, key)
+        found = await service_key_statuses(session, key)
     else:
-        found = await _personal_key_statuses(session, key, await quota_policy.get_system_quota(session, user_id))
+        found = await personal_key_statuses(session, key, await quota_policy.get_system_quota(session, user_id))
     statuses = [status.named(key.name or key.key_prefix) for status in found]
-    return statuses if payer.domain_id is not None else statuses + (await _user_statuses(session, user_id))[0]
+    return statuses if payer.domain_id is not None else statuses + (await user_statuses(session, user_id))[0]
 
 
 async def _provider_limits(principal: Mapping) -> list[dict]:
