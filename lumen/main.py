@@ -475,6 +475,37 @@ app.include_router(
 )
 
 
+def _preserve_multipart_binary_schema(schema: dict) -> None:
+    """Keep the binary upload hint expected by existing OpenAPI clients."""
+    schemas = schema.get("components", {}).get("schemas", {})
+    prefix = "#/components/schemas/"
+
+    def visit(node: dict | list) -> None:
+        if isinstance(node, dict):
+            # FastAPI >=0.133 uses the OpenAPI 3.1 media-type hint instead.
+            if node.get("type") == "string" and node.get("contentMediaType") == "application/octet-stream":
+                node["format"] = "binary"
+                del node["contentMediaType"]
+            for value in node.values():
+                if isinstance(value, (dict, list)):
+                    visit(value)
+        else:
+            for value in node:
+                if isinstance(value, (dict, list)):
+                    visit(value)
+
+    for path in schema["paths"].values():
+        for operation in path.values():
+            if not isinstance(operation, dict):
+                continue
+            multipart = operation.get("requestBody", {}).get("content", {}).get("multipart/form-data", {})
+            body = multipart.get("schema", {})
+            ref = body.get("$ref", "")
+            if ref.startswith(prefix):
+                body = schemas[ref.removeprefix(prefix)]
+            visit(body)
+
+
 def custom_openapi() -> dict:
     """Document API-key compatibility schemes without changing native route semantics."""
     if app.openapi_schema:
@@ -492,6 +523,7 @@ def custom_openapi() -> dict:
     from lumen.service_authority import MODEL_API_KEY_ROUTE_SCOPES
 
     schema = get_openapi(title=app.title, version=app.version, description=app.description, routes=app.routes)
+    _preserve_multipart_binary_schema(schema)
     schema["x-contract-version"] = "1.0.0"
     schema["x-profiles"] = {
         "openai_lumen": "OpenAI-compatible Lumen durable completion (/v1/chat/completions, model='lumen')",

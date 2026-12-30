@@ -45,6 +45,25 @@ class TestOpenAPIContract:
         compat_models_path = schema["paths"]["/v1/models"]["get"]
         assert compat_models_path["security"] == [{"APIKeyBearer": []}, {"XApiKey": []}]
 
+    @pytest.mark.parametrize(("path", "binary_fields"), [
+        ("/v1/assets", {"file"}),
+        ("/v1/audio/transcriptions", {"file"}),
+        ("/v1/files", {"file"}),
+        ("/v1/images/edits", {"image", "image[]", "markup", "mask"}),
+    ])
+    def test_multipart_openapi_preserves_binary_uploads(self, path, binary_fields):
+        schema = app.openapi()
+        body = schema["paths"][path]["post"]["requestBody"]["content"]["multipart/form-data"]["schema"]
+        if "$ref" in body:
+            body = schema["components"]["schemas"][body["$ref"].rsplit("/", 1)[1]]
+
+        def binary(node):
+            if isinstance(node, dict):
+                return node.get("format") == "binary" or any(binary(value) for value in node.values())
+            return isinstance(node, list) and any(binary(value) for value in node)
+
+        assert {name for name, value in body["properties"].items() if binary(value)} == binary_fields
+
     def test_unique_operation_ids_and_routes(self):
         schema = app.openapi()
         op_ids = []
