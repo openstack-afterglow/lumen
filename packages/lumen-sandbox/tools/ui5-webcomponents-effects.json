@@ -1,0 +1,5 @@
+{
+  "get_doc": "read",
+  "get_guidelines": "read",
+  "list_docs": "read"
+}

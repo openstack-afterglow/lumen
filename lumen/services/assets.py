@@ -29,6 +29,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from lumen.config import get_settings
 from lumen.db import get_session_factory, is_db_available, mark_db_unhealthy
 from lumen.models.chat_assets import ChatAsset, ChatMessageAsset, ChatRunAsset
+from lumen.models.chat_batches import ChatBatch, ChatBatchItem
 from lumen.models.chat_contracts import UserAssetInputPart, UserTextInputPart, validate_user_input_parts
 from lumen.services.conversation_store import ChatStorageUnavailable
 
@@ -36,7 +37,6 @@ logger = logging.getLogger(__name__)
 
 _MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 _MAX_IMAGE_BYTES = 20 * 1024 * 1024
-_MAX_IMAGE_PIXELS = 40_000_000
 _MAX_PDF_BYTES = 32 * 1024 * 1024
 _MAX_PDF_PAGES = 200
 _MAX_AUDIO_BYTES = 25 * 1024 * 1024
@@ -55,11 +55,13 @@ _GENERATED_TEXT_MIMES = {
     "text/markdown",
     "text/plain",
 }
-_ALLOWED_GENERATED_MIMES = _ALLOWED_MIMES | _GENERATED_TEXT_MIMES
+_GENERATED_IMAGE_MIMES = {"image/gif", "image/svg+xml"}
+_ALLOWED_GENERATED_MIMES = _ALLOWED_MIMES | _GENERATED_TEXT_MIMES | _GENERATED_IMAGE_MIMES
 _CONTROL_OR_PATH = re.compile(r"[\x00-\x1f\x7f/\\]+")
 _BUCKET_BASE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$")
 _MEDIA_TYPE = re.compile(r"^[a-z0-9][a-z0-9!#$&^_.+-]*/[a-z0-9][a-z0-9!#$&^_.+-]*$")
 _PROJECT_BUCKET_HASH_LENGTH = 20
+_STORAGE_PROBE_SECONDS = 3
 
 
 class AssetError(ValueError):
@@ -68,6 +70,14 @@ class AssetError(ValueError):
 
 class AssetUnavailable(AssetError):
     """Scanner or object store configuration is incomplete."""
+
+
+class AssetObjectStoreFailed(AssetUnavailable):
+    """The object store refused or failed a write; ``http_status`` is safe to log."""
+
+    def __init__(self, message: str, *, http_status: int | None = None) -> None:
+        super().__init__(message)
+        self.http_status = http_status
 
 
 @dataclass(frozen=True)
@@ -183,10 +193,10 @@ def asset_pipeline_available() -> bool:
 _MAX_PARSER_OUTPUT_BYTES = 64 * 1024
 
 
-def _inspect_with_bounded_child(path: Path) -> tuple[str, dict[str, int]]:
+def _inspect_with_bounded_child(path: Path, *, special_image: str | None = None) -> tuple[str, dict[str, int]]:
     try:
         result = subprocess.run(
-            [sys.executable, "-m", "lumen.services.asset_inspector", str(path)],
+            [sys.executable, "-m", "lumen.services.asset_inspector", str(path), *([special_image] if special_image else [])],
             check=False,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
@@ -239,11 +249,18 @@ async def inspect_file_async(path: Path, *, original_name: str) -> InspectedAsse
     return await asyncio.to_thread(inspect_file, path, original_name=original_name)
 
 
+def _generated_limit(media_type: str) -> int:
+    """Generated audio and raster images use the upload limits (4K images run to about 6 MiB); other files 5 MiB."""
+    if media_type in _AUDIO_MIMES:
+        return _MAX_AUDIO_BYTES
+    return _MAX_IMAGE_BYTES if media_type in _IMAGE_MIMES else _MAX_GENERATED_FILE_BYTES
+
+
 def inspect_generated_file(path: Path, *, original_name: str, media_type: str) -> InspectedAsset:
     """Inspect bounded runtime output before it enters the scanned asset pipeline."""
     size = path.stat().st_size
     normalized_media_type = media_type.strip().lower()
-    if size <= 0 or size > (_MAX_AUDIO_BYTES if normalized_media_type in _AUDIO_MIMES else _MAX_GENERATED_FILE_BYTES):
+    if size <= 0 or size > _generated_limit(normalized_media_type):
         raise AssetError("생성 파일 크기가 제한을 초과했습니다")
     if not _MEDIA_TYPE.fullmatch(normalized_media_type) or normalized_media_type not in _ALLOWED_GENERATED_MIMES:
         raise AssetError("지원하지 않는 생성 파일 형식입니다")
@@ -252,6 +269,13 @@ def inspect_generated_file(path: Path, *, original_name: str, media_type: str) -
         if inspected.mime_type != normalized_media_type:
             raise AssetError("생성 파일 형식이 선언된 MIME과 일치하지 않습니다")
         return inspected
+    if normalized_media_type in _GENERATED_IMAGE_MIMES:
+        detected, metadata = _inspect_with_bounded_child(path, special_image=normalized_media_type)
+        if detected != normalized_media_type:
+            raise AssetError("생성 파일 형식이 선언된 MIME과 일치하지 않습니다")
+        with path.open("rb") as source:
+            digest = hashlib.file_digest(source, "sha256").hexdigest()
+        return InspectedAsset(detected, size, digest, metadata, _sanitized_name(original_name))
 
     try:
         text = path.read_text(encoding="utf-8")
@@ -298,31 +322,16 @@ def _assert_scanner_host(host: str) -> None:
 
 
 async def scan_file(path: Path) -> None:
-    config = _asset_config()
-    host = str(config["scanner_host"])
-    _assert_scanner_host(host)
     try:
-        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, int(config["scanner_port"])), timeout=10)
-        writer.write(b"zINSTREAM\0")
         with path.open("rb") as source:
-            while chunk := source.read(64 * 1024):
-                writer.write(struct.pack("!I", len(chunk)))
-                writer.write(chunk)
-                await writer.drain()
-        writer.write(struct.pack("!I", 0))
-        await writer.drain()
-        reply = await asyncio.wait_for(reader.read(1024), timeout=10)
+            async def chunks() -> AsyncIterator[bytes]:
+                while chunk := source.read(64 * 1024):
+                    yield chunk
+
+            async for _ in scanned_chunks(chunks()):
+                pass
     except (OSError, TimeoutError) as exc:
         raise AssetUnavailable("chat asset scanner is unavailable") from exc
-    finally:
-        if "writer" in locals():
-            writer.close()
-            try:
-                await writer.wait_closed()
-            except OSError:
-                pass
-    if not reply.endswith(b"OK\0"):
-        raise AssetError("파일 보안 검사에 실패했습니다")
 
 
 def _s3_client(config: dict[str, str | int]):
@@ -345,6 +354,37 @@ def _s3_client(config: dict[str, str | int]):
 def _client_error_code(exc: ClientError) -> str:
     error = exc.response.get("Error") if isinstance(exc.response, dict) else None
     return str(error.get("Code") or "") if isinstance(error, dict) else ""
+
+
+def _client_error_status(exc: BaseException | None) -> int | None:
+    """HTTP status of the S3 response behind ``exc``, never its message."""
+    while exc is not None:
+        if isinstance(exc, ClientError):
+            status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            return status if isinstance(status, int) else None
+        exc = exc.__cause__
+    return None
+
+
+def _project_bucket_forbidden(project_id: str) -> bool:
+    config = _asset_config()
+    try:
+        _s3_client(config).head_bucket(Bucket=project_bucket_name(str(config["bucket"]), project_id))
+    except ClientError as exc:
+        return _client_error_status(exc) == 403
+    return False
+
+
+async def project_storage_forbidden(project_id: str) -> bool:
+    """Whether storing for this project is certain to fail, from one read-only HeadBucket.
+
+    Only a 403 counts: ``_ensure_bucket`` never writes past it. A missing bucket is created by the
+    later write, and an unreachable or slow store proves nothing, so both let the caller proceed.
+    """
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(_project_bucket_forbidden, project_id), _STORAGE_PROBE_SECONDS)
+    except Exception:
+        return False
 
 
 def _ensure_bucket(client, bucket: str) -> None:
@@ -374,19 +414,84 @@ def _put_object(
     key: str,
     asset: InspectedAsset,
 ) -> None:
-    params: dict[str, object] = {"ContentType": asset.mime_type}
-    if config["encryption"] != "none":
-        params["ServerSideEncryption"] = str(config["encryption"])
-    if config["encryption"] == "aws:kms":
-        params["SSEKMSKeyId"] = str(config["kms_key"])
-    client = _s3_client(config)
-    _ensure_bucket(client, bucket)
-    with path.open("rb") as source:
-        client.upload_fileobj(source, bucket, key, ExtraArgs=params)
+    put_file(path, config=config, bucket=bucket, key=key, mime_type=asset.mime_type)
 
 
 def _delete_object(*, config: dict[str, str | int], bucket: str, key: str) -> None:
     _s3_client(config).delete_object(Bucket=bucket, Key=key)
+
+
+def object_storage_config() -> dict[str, str | int]:
+    """Shared private storage/scanner policy; callers impose their own file policy."""
+    return _asset_config()
+
+
+def object_client(config: dict[str, str | int]):
+    return _s3_client(config)
+
+
+def object_parameters(config: dict[str, str | int], mime_type: str) -> dict[str, object]:
+    params: dict[str, object] = {"ContentType": mime_type}
+    if config["encryption"] != "none":
+        params["ServerSideEncryption"] = str(config["encryption"])
+    if config["encryption"] == "aws:kms":
+        params["SSEKMSKeyId"] = str(config["kms_key"])
+    return params
+
+
+def put_file(path: Path, *, config: dict[str, str | int], bucket: str, key: str, mime_type: str) -> None:
+    client = _s3_client(config)
+    _ensure_bucket(client, bucket)
+    with path.open("rb") as source:
+        client.upload_fileobj(source, bucket, key, ExtraArgs=object_parameters(config, mime_type))
+
+
+def start_multipart(client, *, config: dict[str, str | int], bucket: str, key: str) -> str:
+    _ensure_bucket(client, bucket)
+    return client.create_multipart_upload(
+        Bucket=bucket, Key=key, **object_parameters(config, "application/jsonl")
+    )["UploadId"]
+
+
+def abort_multipart_uploads(client, *, bucket: str, key: str) -> None:
+    """Abort incomplete attempts for exactly this deterministic key, including pages."""
+    _ensure_bucket(client, bucket)
+    for page in client.get_paginator("list_multipart_uploads").paginate(Bucket=bucket, Prefix=key):
+        for upload in page.get("Uploads", []):
+            if upload["Key"] == key:
+                client.abort_multipart_upload(Bucket=bucket, Key=key, UploadId=upload["UploadId"])
+
+
+async def scanned_chunks(source: AsyncIterator[bytes]) -> AsyncIterator[bytes]:
+    """Stream through ClamAV. Consumers must not publish until this iterator ends."""
+    config = _asset_config()
+    host = str(config["scanner_host"])
+    _assert_scanner_host(host)
+    writer = None
+    try:
+        reader, writer = await asyncio.wait_for(asyncio.open_connection(host, int(config["scanner_port"])), 10)
+        writer.write(b"zINSTREAM\0")
+        async for data in source:
+            for offset in range(0, len(data), 64 * 1024):
+                chunk = data[offset:offset + 64 * 1024]
+                writer.write(struct.pack("!I", len(chunk)))
+                writer.write(chunk)
+                await writer.drain()
+                yield chunk
+        writer.write(struct.pack("!I", 0))
+        await writer.drain()
+        reply = await asyncio.wait_for(reader.read(1024), 10)
+        if not reply.endswith(b"OK\0"):
+            raise AssetError("파일 보안 검사에 실패했습니다")
+    except (OSError, TimeoutError) as exc:
+        raise AssetUnavailable("chat asset scanner is unavailable") from exc
+    finally:
+        if writer is not None:
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except OSError:
+                pass
 
 
 def _row(asset: ChatAsset) -> dict:
@@ -444,7 +549,8 @@ async def _store_inspected_asset(
         await asyncio.to_thread(_put_object, path, config=config, bucket=bucket, key=key, asset=inspected)
     except Exception as exc:
         await _set_status(asset_id, status="failed")
-        raise AssetUnavailable("chat asset object storage is unavailable") from exc
+        raise AssetObjectStoreFailed("chat asset object storage is unavailable",
+                                     http_status=_client_error_status(exc)) from exc
     try:
         return await _set_status(asset_id, status="clean")
     except Exception:
@@ -546,7 +652,7 @@ async def create_generated_asset_bytes(
     run_id: str,
 ) -> dict:
     """Ingest bounded in-memory output from a supported remote tool adapter."""
-    if not data or len(data) > (_MAX_AUDIO_BYTES if media_type in _AUDIO_MIMES else _MAX_GENERATED_FILE_BYTES):
+    if not data or len(data) > _generated_limit(media_type.strip().lower()):
         raise AssetError("생성 파일 크기가 제한을 초과했습니다")
     with tempfile.TemporaryDirectory(prefix="lumen-generated-") as directory:
         path = Path(directory) / "payload"
@@ -606,7 +712,7 @@ async def provider_content_for_input_parts(
         if (
             asset.status != "clean"
             or (expected_mime is not None and asset.mime_type != expected_mime)
-            or (expected_mime is None and not asset.mime_type.startswith("image/"))
+            or (expected_mime is None and asset.mime_type not in _IMAGE_MIMES)
         ):
             raise AssetError("input asset is not ready")
         url = await signed_download_url(asset_id=asset.id, user_id=user_id, project_id=project_id)
@@ -638,11 +744,78 @@ async def signed_download_url(*, asset_id: str, user_id: str, project_id: str) -
         raise AssetUnavailable("chat asset object storage is unavailable") from exc
 
 
-async def open_download(*, asset_id: str, user_id: str, project_id: str) -> AssetDownload:
-    """Open an owned object for same-origin streaming through the authenticated BFF."""
+async def find_download_asset(*, asset_id: str, user_id: str, project_id: str) -> ChatAsset:
+    """The owned clean asset a download may serve; no object storage I/O."""
     asset = await _owned_asset(asset_id=asset_id, user_id=user_id, project_id=project_id)
     if asset.status != "clean":
         raise AssetError("asset is not available")
+    return asset
+
+
+async def open_download(*, asset_id: str, user_id: str, project_id: str) -> AssetDownload:
+    """Open an owned object for same-origin streaming through the authenticated BFF."""
+    return await open_object(await find_download_asset(asset_id=asset_id, user_id=user_id, project_id=project_id))
+
+
+async def open_run_input_download(*, asset_id: str, run_id: str, user_id: str, project_id: str) -> AssetDownload:
+    """Open an accepted run input; deletion after binding blocks reuse, not this pinned run."""
+    factory = _require_session_factory()
+    try:
+        async with factory() as session:
+            asset = (await session.execute(select(ChatAsset).join(
+                ChatRunAsset, ChatRunAsset.asset_id == ChatAsset.id).where(
+                ChatAsset.id == asset_id, ChatAsset.user_id == user_id, ChatAsset.project_id == project_id,
+                ChatAsset.status.in_(("clean", "deleting")), ChatRunAsset.run_id == run_id,
+                ChatRunAsset.purpose == "input"))).scalar_one_or_none()
+            if asset is None:
+                raise AssetError("asset is not available")
+            session.expunge(asset)
+    except SQLAlchemyError as exc:
+        mark_db_unhealthy()
+        raise ChatStorageUnavailable("chat asset을 조회하지 못했습니다") from exc
+    return await open_object(asset)
+
+
+async def open_object(asset: ChatAsset) -> AssetDownload:
+    """Stream the bytes of an asset the caller has already authorized."""
+    return await _open_object(asset)
+
+
+async def open_derived_object(asset: ChatAsset, key: str, *, name: str, mime_type: str) -> AssetDownload | None:
+    """An object derived from an authorized asset, or ``None`` when it is not stored or not readable.
+
+    Callers fall back to the asset itself, whose own read reports a broken store.
+    """
+    config = _asset_config()
+    bucket = asset.bucket_name or str(config["bucket"])
+
+    def get_object():
+        return _s3_client(config).get_object(Bucket=bucket, Key=key)
+
+    try:
+        response = await asyncio.to_thread(get_object)
+        body, size = response["Body"], response["ContentLength"]
+    except Exception:
+        return None
+    return AssetDownload(body=body, name=name, mime_type=mime_type, size_bytes=size)
+
+
+async def write_derived_object(asset: ChatAsset, key: str, data: bytes, mime_type: str) -> None:
+    """Store derived bytes beside their asset under the same bucket and encryption policy."""
+    config = _asset_config()
+    bucket = asset.bucket_name or str(config["bucket"])
+
+    def put_object():
+        _s3_client(config).put_object(Bucket=bucket, Key=key, Body=data, **object_parameters(config, mime_type))
+
+    try:
+        await asyncio.to_thread(put_object)
+    except Exception as exc:
+        raise AssetObjectStoreFailed("chat asset object storage is unavailable",
+                                     http_status=_client_error_status(exc)) from exc
+
+
+async def _open_object(asset: ChatAsset) -> AssetDownload:
     config = _asset_config()
     bucket = asset.bucket_name or str(config["bucket"])
 
@@ -672,7 +845,7 @@ async def delete_asset(*, asset_id: str, user_id: str, project_id: str) -> dict:
     factory = _require_session_factory()
     try:
         async with factory() as session:
-            query = select(ChatAsset).where(ChatAsset.id == asset_id).with_for_update()
+            query = select(ChatAsset).where(ChatAsset.id == asset_id).with_for_update().execution_options(populate_existing=True)
             asset = (await session.execute(query)).scalar_one_or_none()
             if asset is None:
                 raise AssetError("asset not found")
@@ -684,10 +857,16 @@ async def delete_asset(*, asset_id: str, user_id: str, project_id: str) -> dict:
             run_ref = await session.scalar(
                 select(ChatRunAsset.asset_id).where(ChatRunAsset.asset_id == asset_id).limit(1)
             )
+            batch_ref = await session.scalar(
+                select(ChatBatchItem.input_asset_id).join(ChatBatch, ChatBatch.id == ChatBatchItem.batch_id).where(
+                    ChatBatchItem.input_asset_id == asset_id,
+                    ChatBatch.status.not_in(("completed", "failed", "cancelled", "expired")),
+                ).limit(1)
+            )
             asset.status = "deleting"
             asset.deleting_at = datetime.now(UTC)
             await session.commit()
-            return {"id": asset_id, "pending_cleanup": bool(message_ref or run_ref)}
+            return {"id": asset_id, "pending_cleanup": bool(message_ref or run_ref or batch_ref)}
     except SQLAlchemyError as exc:
         mark_db_unhealthy()
         raise ChatStorageUnavailable("chat asset을 삭제하지 못했습니다") from exc

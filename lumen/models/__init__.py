@@ -1,5 +1,6 @@
 """Lumen ORM and Contract Models."""
 
+from lumen.models.billing import DomainCreditLedger, DomainCreditPool
 from lumen.models.chat_agent_platform import (
     ChatCodeWorkspace,
     ChatCodeWorkspaceAsset,
@@ -12,6 +13,7 @@ from lumen.models.chat_agent_platform import (
     ChatRunInteraction,
 )
 from lumen.models.chat_assets import ChatAsset, ChatMessageAsset, ChatRunAsset
+from lumen.models.chat_batches import ChatBatch, ChatBatchFile, ChatBatchItem, ChatBatchProjectQueue
 from lumen.models.chat_contracts import *  # noqa: F403
 from lumen.models.chat_db import (
     ChatAgent,
@@ -21,6 +23,7 @@ from lumen.models.chat_db import (
     ChatConversationMessage,
     ChatCustomTool,
     ChatGatewayDeviceGrant,
+    ChatMcpActivation,
     ChatMcpOAuthConnection,
     ChatMcpOAuthRequest,
     ChatMcpServer,
@@ -28,21 +31,28 @@ from lumen.models.chat_db import (
     ChatMemoryOwnerLock,
     ChatMessage,
     ChatMessageGraph,
+    ChatModelRoleDefault,
+    ChatModelTierMember,
     ChatPluginBinding,
+    ChatProviderUsage,
     ChatQuotaPolicy,
     ChatSkill,
     ChatUsageLog,
     ChatWorkspace,
     LlmModel,
     LlmProvider,
+    LlmProviderAccount,
+    LlmProviderCredential,
     UserWallet,
 )
 from lumen.models.chat_infrastructure import (
     ChatAgentReservation,
     ChatDelegationCall,
     ChatDelegationGroup,
+    ChatEnvironmentGeneration,
     ChatProjectAgentQuota,
     ChatResourceOperation,
+    ChatRuntimeEnvironment,
     ChatRuntimePool,
     ChatRuntimeResource,
     ChatWorkerRegistration,
@@ -58,9 +68,21 @@ from lumen.models.chat_runs import (
     ChatTempThread,
     ChatToolApproval,
 )
+from lumen.models.stateless_reservations import StatelessCallReservation
+from lumen.models.usage_limits import UsageLimitEvent, UsageLimitScan
+from lumen.models.usage_rates import ChatUsageRate
+from lumen.models.vault import VaultNote, VaultRevision
 
 __all__ = [
+    "UsageLimitEvent",
+    "UsageLimitScan",
+    "VaultNote",
+    "VaultRevision",
     "LlmProvider",
+    "LlmProviderAccount",
+    "LlmProviderCredential",
+    "ChatModelRoleDefault",
+    "ChatModelTierMember",
     "LlmModel",
     "ChatConversation",
     "ChatConversationActivePath",
@@ -68,9 +90,14 @@ __all__ = [
     "ChatMessage",
     "ChatMessageGraph",
     "ChatUsageLog",
+    "ChatProviderUsage",
     "ChatQuotaPolicy",
+    "StatelessCallReservation",
+    "DomainCreditLedger",
+    "DomainCreditPool",
     "UserWallet",
     "ChatMcpServer",
+    "ChatMcpActivation",
     "ChatMcpOAuthConnection",
     "ChatMcpOAuthRequest",
     "ChatApiKey",
@@ -96,6 +123,10 @@ __all__ = [
     "ChatAsset",
     "ChatMessageAsset",
     "ChatRunAsset",
+    "ChatBatch",
+    "ChatBatchFile",
+    "ChatBatchItem",
+    "ChatBatchProjectQueue",
     "ChatRunInteraction",
     "ChatContextCheckpoint",
     "ChatGitCredential",
@@ -107,6 +138,8 @@ __all__ = [
     "ChatExtensionPackageComponent",
     "ChatPluginBinding",
     "ChatRuntimePool",
+    "ChatRuntimeEnvironment",
+    "ChatEnvironmentGeneration",
     "ChatRuntimeResource",
     "ChatResourceOperation",
     "ChatWorkerRegistration",
@@ -114,4 +147,5 @@ __all__ = [
     "ChatAgentReservation",
     "ChatDelegationGroup",
     "ChatDelegationCall",
+    "ChatUsageRate",
 ]

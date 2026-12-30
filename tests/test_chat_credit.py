@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from lumen.services import credit
+from lumen.services.usage_breakdown import UsageBreakdown
 
 
 class TestCreditsForCost:
@@ -61,6 +62,117 @@ class TestSnapshotUsageCost:
                 completion_tokens=1,
             )
 
+    @pytest.mark.parametrize(
+        ("prompt_tokens", "tier"),
+        [(200_001, False), (272_000, False), (272_001, True)],
+    )
+    def test_frozen_model_threshold_selects_base_and_all_cache_tiers(self, prompt_tokens, tier):
+        pricing = {
+            "input_price_per_token": "0.000001",
+            "output_price_per_token": "0.000002",
+            "input_price_per_token_above_200k": "0.000003",
+            "output_price_per_token_above_200k": "0.000004",
+            "long_context_threshold_tokens": 272_000,
+            "cache_read_price_per_token": "0.000005",
+            "cache_read_price_per_token_above_200k": "0.000006",
+            "cache_write_price_per_token": "0.000007",
+            "cache_write_price_per_token_above_200k": "0.000008",
+            "cache_write_1h_price_per_token": "0.000009",
+            "cache_write_1h_price_per_token_above_200k": "0.000010",
+            "cache_price_sources": {
+                "cache_read": "native_catalog",
+                "cache_creation_5m": "native_catalog",
+                "cache_creation_1h": "native_catalog",
+            },
+        }
+        breakdown = UsageBreakdown.from_totals(
+            prompt_tokens, 3, cache_read_input_tokens=10,
+            cache_creation_5m_input_tokens=10, cache_creation_1h_input_tokens=10,
+        )
+        cost = credit.usage_cost_from_pricing_snapshot(
+            pricing, prompt_tokens=prompt_tokens, completion_tokens=3, breakdown=breakdown,
+        )
+        assert cost.input_cost == (prompt_tokens - 30) * Decimal("0.000003" if tier else "0.000001")
+        assert cost.output_cost == 3 * Decimal("0.000004" if tier else "0.000002")
+        assert cost.cache_read_cost == 10 * Decimal("0.000006" if tier else "0.000005")
+        assert cost.cache_creation_5m_cost == 10 * Decimal("0.000008" if tier else "0.000007")
+        assert cost.cache_creation_1h_cost == 10 * Decimal("0.000010" if tier else "0.000009")
+        assert cost.pricing_status == "priced"
+
+    @pytest.mark.parametrize(("prompt_tokens", "tier"), [(200_000, False), (200_001, True)])
+    def test_legacy_snapshot_threshold_and_manual_cache_price_stay_literal(self, prompt_tokens, tier):
+        cost = credit.usage_cost_from_pricing_snapshot(
+            {
+                "input_price_per_token": "0.000001",
+                "output_price_per_token": "0.000002",
+                "input_price_per_token_above_200k": "0.000003",
+                "output_price_per_token_above_200k": "0.000004",
+                "cache_read_price_per_token": "0",
+                "cache_read_price_per_token_above_200k": "0.000006",
+                "cache_price_sources": {"cache_read": "manual"},
+            },
+            prompt_tokens=prompt_tokens,
+            completion_tokens=1,
+            breakdown=UsageBreakdown.from_totals(prompt_tokens, 1, cache_read_input_tokens=10),
+        )
+        assert cost.input_cost == (prompt_tokens - 10) * Decimal("0.000003" if tier else "0.000001")
+        assert cost.output_cost == Decimal("0.000004" if tier else "0.000002")
+        assert cost.cache_read_cost == 0
+
+    @pytest.mark.parametrize("threshold", [None, True, 0, -1, "272000", 272000.5])
+    def test_invalid_frozen_threshold_fails_closed(self, threshold):
+        with pytest.raises(ValueError, match="durable pricing snapshot is invalid"):
+            credit.usage_cost_from_pricing_snapshot(
+                {
+                    "input_price_per_token": "0",
+                    "output_price_per_token": "0",
+                    "long_context_threshold_tokens": threshold,
+                },
+                prompt_tokens=1,
+                completion_tokens=1,
+            )
+
+    def test_reservation_bounds_include_frozen_base_tiers(self):
+        pricing = {
+            "input_price_per_token": "0",
+            "output_price_per_token": "0",
+            "input_price_per_token_above_200k": "0.000003",
+            "output_price_per_token_above_200k": "0.000004",
+            "long_context_threshold_tokens": 272_000,
+            "margin_multiplier": "1",
+            "chat_credit_per_usd": "1",
+        }
+        assert credit.worst_case_token_rates(pricing)[:2] == (Decimal("0.000003"), Decimal("0.000004"))
+        assert credit.call_credit_bound(pricing, input_tokens=300_000, output_tokens=10) == Decimal("0.90004001")
+
+    def test_reservation_bounds_include_distinct_frozen_modality_tiers(self):
+        pricing = {
+            "input_price_per_token": "0",
+            "output_price_per_token": "0",
+            "token_rates": {"audio": {"input_per_million": "2", "output_per_million": "4"}},
+            "token_rates_above_200k": {"audio": {
+                "input_per_million": "30", "cache_read_per_million": "40", "output_per_million": "60",
+            }},
+            "long_context_threshold_tokens": 272_000,
+            "margin_multiplier": "1",
+            "chat_credit_per_usd": "1",
+        }
+        assert credit.worst_case_token_rates(pricing) == (
+            Decimal("0.000040"), Decimal("0.000060"), Decimal("0.0000000008"),
+        )
+        assert credit.call_credit_bound(pricing, input_tokens=300_000, output_tokens=10) == Decimal("12.00060001")
+
+    @pytest.mark.parametrize("invalid", [[], {"video": {}}, {"audio": {"input_per_million": "NaN"}}])
+    def test_invalid_frozen_modality_tier_fails_below_threshold(self, invalid):
+        with pytest.raises(ValueError, match="token rate"):
+            credit.usage_cost_from_pricing_snapshot(
+                {
+                    "input_price_per_token": "0", "output_price_per_token": "0",
+                    "token_rates_above_200k": invalid, "long_context_threshold_tokens": 272_000,
+                },
+                prompt_tokens=1, completion_tokens=1,
+            )
+
 
 class TestPrecheckFailClosed:
     async def test_raises_when_db_unavailable(self, monkeypatch):
@@ -83,6 +195,7 @@ class TestPrecheckApiKeyLimit:
             self.wallet = wallet
             self.key_row = key_row
             self.month_usage = month_usage
+            self.pending = Decimal("0")
             self.executed_stmts = []
 
         async def __aenter__(self):
@@ -120,6 +233,10 @@ class TestPrecheckApiKeyLimit:
                     return self.val
 
             return ScalarResult(self.month_usage)
+
+        async def scalar(self, stmt):
+            # Holds in progress and domain spend, read only to explain a refusal.
+            return self.pending
 
     @staticmethod
     def _make_wallet(max_quota=Decimal("100"), used_quota=Decimal("0"), period_start=None, is_active=True):
@@ -203,6 +320,46 @@ class TestPrecheckApiKeyLimit:
         self._mock_db(monkeypatch, session)
 
         await credit.precheck("u1", "p1", api_key_id=10)
+        assert len(session.executed_stmts) == 1
+
+    async def test_refusal_carries_its_code_and_the_numbers_behind_it(self, monkeypatch):
+        def key(**limits):
+            return SimpleNamespace(**{
+                "id": 10, "owner_user_id": "u1", "owner_project_id": "p1", "is_active": True, "revoked_at": None,
+                "owner_monthly_credit_limit": None, "admin_monthly_credit_limit": None,
+                "owner_weekly_credit_limit": None, **limits,
+            })
+
+        for wallet, row, code, used, limit in (
+            (self._make_wallet(max_quota=Decimal("100"), used_quota=Decimal("100")), None,
+             "user_monthly_limit", "107", "100"),
+            (self._make_wallet(), key(owner_monthly_credit_limit=Decimal("5")), "api_key_monthly_limit", "5", "5"),
+            (self._make_wallet(), key(owner_weekly_credit_limit=Decimal("5")), "api_key_weekly_limit", "5", "5"),
+        ):
+            session = self.FakeSession(wallet=wallet, key_row=row, month_usage=Decimal("5"))
+            session.pending = Decimal("7")
+            self._mock_db(monkeypatch, session)
+            with pytest.raises(credit.QuotaExceeded) as refused:
+                await credit.precheck("u1", "p1", api_key_id=10 if row else None)
+            status = refused.value.status
+            assert refused.value.code == code
+            assert (status.used, status.reserved, status.limit) == (Decimal(used), Decimal("7"), Decimal(limit))
+            assert status.api_key_id == (10 if row else None)
+            assert status.resets_at > datetime.now(UTC)
+            message = refused.value.public_message
+            assert f"Lumen usage limit reached ({code})" in message
+            assert f"Used {used}, reserved 7, limit {limit} credits. Resets at " in message
+
+    async def test_weekly_wallet_refusal_reads_the_ledger_once(self, monkeypatch):
+        wallet = self._make_wallet(max_quota=Decimal("0"))
+        wallet.max_quota_weekly = Decimal("10")
+        session = self.FakeSession(wallet=wallet, month_usage=Decimal("12"))
+        session.pending = Decimal("3")
+        self._mock_db(monkeypatch, session)
+        with pytest.raises(credit.QuotaExceeded) as refused:
+            await credit.precheck("u1", "p1")
+        assert refused.value.code == "user_weekly_limit"
+        assert (refused.value.status.used, refused.value.status.reserved) == (Decimal("12"), Decimal("3"))
         assert len(session.executed_stmts) == 1
 
     async def test_equal_or_over_rejection_with_exact_message(self, monkeypatch):

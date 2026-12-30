@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from time import monotonic
 
 from starlette.routing import Route
 
@@ -28,6 +29,7 @@ class RequestLoggingMiddleware:
         status = None
         complete = False
         outcome = "failed"
+        began = monotonic()
 
         async def observe(message):
             nonlocal status, complete
@@ -46,4 +48,6 @@ class RequestLoggingMiddleware:
         finally:
             route = scope.get("route")
             template = route.path_format if isinstance(route, Route) else "<unmatched>"
-            logger.info("http request method=%s route=%s status=%s", method, template, outcome)
+            # Time until the last response byte was handed to the server; a stream counts for its whole life.
+            logger.info("http request method=%s route=%s status=%s duration_ms=%d",
+                        method, template, outcome, (monotonic() - began) * 1000)

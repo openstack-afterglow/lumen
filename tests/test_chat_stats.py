@@ -11,6 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from lumen import auth
+from lumen.services import admin_usage, credit
 from lumen.services import stats as stats_service
 
 _URL = "/api/v1/chat/admin/stats"
@@ -87,7 +89,7 @@ class TestStatsBundle:
         assert resp.status_code == 200
         assert captured["rng"] == "30d"
 
-    async def test_bundle_returns_display_names_for_user_and_project(self, admin_client, mock_conn, monkeypatch):
+    async def test_bundle_names_users_and_projects_with_the_service_identity(self, admin_client, monkeypatch):
         async def _empty(*_args, **_kwargs):
             return []
 
@@ -95,20 +97,49 @@ class TestStatsBundle:
             return [{"user_id": "u1", "total_tokens": 42}]
 
         async def projects(*_args, **_kwargs):
-            return ["p1"]
+            return ["p1", "p2"]
 
         for name in ("overview", "by_model", "monthly", "timeseries", "by_api_key"):
             monkeypatch.setattr(stats_service, name, _empty)
         monkeypatch.setattr(stats_service, "by_user", users)
         monkeypatch.setattr(stats_service, "projects_with_usage", projects)
-        mock_conn.identity.users.return_value = [SimpleNamespace(id="u1", name="홍길동")]
-        mock_conn.identity.projects.return_value = [SimpleNamespace(id="p1", name="개발 프로젝트")]
+
+        def get_project(project_id):
+            if project_id == "p2":
+                raise RuntimeError("keystone timeout")
+            return SimpleNamespace(id=project_id, name="개발 프로젝트")
+
+        ks = SimpleNamespace(
+            users=SimpleNamespace(get=lambda user_id: SimpleNamespace(id=user_id, name="홍길동", email=None, domain_id=None)),
+            domains=SimpleNamespace(get=lambda domain_id: SimpleNamespace(id=domain_id, name="d")),
+            projects=SimpleNamespace(get=get_project),
+        )
+        monkeypatch.setattr(auth, "_get_admin_ks_client", lambda: ks)
 
         response = await admin_client.get(_URL)
 
+        # The caller's token is not allowed to list users or projects, so names come one by one.
         assert response.status_code == 200
         assert response.json()["by_user"][0]["user_name"] == "홍길동"
-        assert response.json()["projects"] == [{"id": "p1", "name": "개발 프로젝트"}]
+        assert response.json()["projects"] == [{"id": "p1", "name": "개발 프로젝트"}, {"id": "p2", "name": None}]
+
+    async def test_user_limit_zero_skips_the_per_user_aggregate(self, admin_client, monkeypatch):
+        calls = []
+
+        async def _empty(*_args, **_kwargs):
+            return []
+
+        async def users(*_args, **_kwargs):
+            calls.append("by_user")
+            return []
+
+        for name in ("overview", "by_model", "monthly", "timeseries", "by_api_key", "projects_with_usage"):
+            monkeypatch.setattr(stats_service, name, _empty)
+        monkeypatch.setattr(stats_service, "by_user", users)
+
+        response = await admin_client.get(f"{_URL}?user_limit=0")
+
+        assert response.status_code == 200 and response.json()["by_user"] == [] and calls == []
 
 
 class TestStatsUsers:
@@ -248,3 +279,111 @@ class TestAccessPathStats:
 
     async def test_timeseries_forbidden_for_non_admin(self, non_admin_client):
         assert (await non_admin_client.get(f"{_URL}/timeseries")).status_code == 403
+
+
+class TestAdminUsageViews:
+    async def test_usage_views_forbidden_for_non_admin(self, non_admin_client):
+        assert (await non_admin_client.get(f"{_URL}/user-usage")).status_code == 403
+        assert (await non_admin_client.get(f"{_URL}/domain-usage")).status_code == 403
+
+    async def test_user_usage_needs_no_filter_and_identifies_people_and_service_keys(self, admin_client, monkeypatch):
+        from keystoneauth1.exceptions import http as ks_http
+
+        captured = {}
+
+        async def fake_user_usage(**kwargs):
+            captured.update(kwargs)
+            return {
+                "items": [
+                    {"user_id": "u1", "kind": "user", "service_key": None},
+                    {"user_id": "gone", "kind": "user", "service_key": None},
+                    {"user_id": "flaky", "kind": "user", "service_key": None},
+                    {"user_id": "lumen:key:7", "kind": "service_key",
+                     "service_key": {"api_key_id": 7, "name": "nightly batch"}},
+                    {"user_id": "lumen:key:8", "kind": "service_key", "service_key": {"api_key_id": 8, "name": None}},
+                ],
+            }
+
+        def get_user(user_id):
+            if user_id == "u1":
+                return SimpleNamespace(id="u1", name="홍길동", email="hong@example.test", domain_id="d1", enabled=True)
+            if user_id == "gone":
+                raise ks_http.NotFound()
+            raise RuntimeError("keystone timeout")
+
+        ks = SimpleNamespace(
+            users=SimpleNamespace(get=get_user),
+            domains=SimpleNamespace(get=lambda domain_id: SimpleNamespace(id=domain_id, name="Research lab")),
+        )
+        monkeypatch.setattr(admin_usage, "user_usage", fake_user_usage)
+        monkeypatch.setattr(auth, "_get_admin_ks_client", lambda: ks)
+
+        response = await admin_client.get(f"{_URL}/user-usage")
+
+        assert response.status_code == 200
+        assert captured == {"period": "month", "domain_id": None, "sort": "cost", "limit": 25, "offset": 0}
+        items = {item["user_id"]: item for item in response.json()["items"]}
+        assert {key: items["u1"][key] for key in (
+            "identity_status", "user_name", "user_email", "user_domain_id", "user_domain_name", "user_enabled"
+        )} == {
+            "identity_status": "resolved", "user_name": "홍길동", "user_email": "hong@example.test",
+            "user_domain_id": "d1", "user_domain_name": "Research lab", "user_enabled": True,
+        }
+        # A Keystone 404 is a deleted user; any other failure must not be reported as deleted.
+        assert items["gone"]["identity_status"] == "not_found" and items["gone"]["user_name"] is None
+        assert items["flaky"]["identity_status"] == "unavailable" and items["flaky"]["user_email"] is None
+        assert items["lumen:key:7"]["user_name"] == "nightly batch"
+        assert items["lumen:key:8"]["user_name"] is None
+
+    async def test_identity_client_failure_leaves_rows_unresolved_not_failed(self, admin_client, monkeypatch):
+        async def fake_user_usage(**_kwargs):
+            return {"items": [{"user_id": "u1", "kind": "user", "service_key": None}]}
+
+        def broken():
+            raise RuntimeError("keystone down")
+
+        monkeypatch.setattr(admin_usage, "user_usage", fake_user_usage)
+        monkeypatch.setattr(auth, "_get_admin_ks_client", broken)
+
+        response = await admin_client.get(f"{_URL}/user-usage")
+
+        assert response.status_code == 200
+        assert response.json()["items"][0]["identity_status"] == "unavailable"
+
+    async def test_user_usage_forwards_filters_and_rejects_unknown_choices(self, admin_client, monkeypatch):
+        captured = {}
+
+        async def fake_user_usage(**kwargs):
+            captured.update(kwargs)
+            return {"items": []}
+
+        monkeypatch.setattr(admin_usage, "user_usage", fake_user_usage)
+
+        ok = await admin_client.get(f"{_URL}/user-usage?period=30d&domain_id=d1&sort=tokens&limit=100&offset=50")
+        assert ok.status_code == 200
+        assert captured == {"period": "30d", "domain_id": "d1", "sort": "tokens", "limit": 100, "offset": 50}
+        for query in ("period=all", "sort=name", "limit=101", "limit=0", "offset=-1", "domain_id="):
+            assert (await admin_client.get(f"{_URL}/user-usage?{query}")).status_code == 422
+
+    async def test_storage_failure_is_503_not_an_empty_list(self, admin_client, monkeypatch):
+        async def down(**_kwargs):
+            raise credit.ChatStorageUnavailable("down")
+
+        monkeypatch.setattr(admin_usage, "user_usage", down)
+        monkeypatch.setattr(admin_usage, "domain_usage", down)
+
+        assert (await admin_client.get(f"{_URL}/user-usage")).status_code == 503
+        assert (await admin_client.get(f"{_URL}/domain-usage")).status_code == 503
+
+    async def test_domain_usage_forwards_period(self, admin_client, monkeypatch):
+        captured = {}
+
+        async def fake_domain_usage(**kwargs):
+            captured.update(kwargs)
+            return {"period": "7d", "items": []}
+
+        monkeypatch.setattr(admin_usage, "domain_usage", fake_domain_usage)
+
+        assert (await admin_client.get(f"{_URL}/domain-usage?period=7d")).json() == {"period": "7d", "items": []}
+        assert captured == {"period": "7d"}
+        assert (await admin_client.get(f"{_URL}/domain-usage?period=1y")).status_code == 422

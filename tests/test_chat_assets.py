@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 
 from lumen.api import assets as asset_api
 from lumen.auth import get_principal
+from lumen.service_authority import SERVICE_CAPABILITIES
 from lumen.services import asset_inspector, assets
 
 
@@ -23,7 +24,8 @@ def asset_client():
     app = FastAPI()
     app.include_router(asset_api.router, prefix="/api/v1/chat")
     app.dependency_overrides[get_principal] = lambda: {
-        "user_id": "user-1", "project_id": "project-1", "auth_type": "keystone"
+        "user_id": "user-1", "project_id": "project-1", "auth_type": "keystone",
+        "roles": ["member", *sorted(SERVICE_CAPABILITIES)], "is_system_admin": False,
     }
     return TestClient(app)
 
@@ -267,6 +269,51 @@ def test_put_object_creates_missing_project_bucket_before_upload(tmp_path: Path,
     ]
 
 
+def _refusing_client(calls: list[str], error: Exception):
+    class Client:
+        def head_bucket(self, *, Bucket):
+            calls.append("head")
+            raise error
+
+        def __getattr__(self, name):
+            return lambda *_args, **_kwargs: calls.append(name)
+
+    return Client()
+
+
+def _s3_error(status: int) -> ClientError:
+    return ClientError({"Error": {"Code": str(status)}, "ResponseMetadata": {"HTTPStatusCode": status}}, "HeadBucket")
+
+
+def test_put_object_never_creates_or_writes_past_a_forbidden_bucket(tmp_path: Path, monkeypatch):
+    path = tmp_path / "image.png"
+    path.write_bytes(b"png")
+    calls: list[str] = []
+    monkeypatch.setattr(assets, "_s3_client", lambda _config: _refusing_client(calls, _s3_error(403)))
+
+    with pytest.raises(assets.AssetUnavailable) as raised:
+        assets.put_file(path, config={"encryption": "none"}, bucket="project-bucket", key="k", mime_type="image/png")
+
+    assert calls == ["head"]
+    assert assets._client_error_status(raised.value) == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error, forbidden", [
+    (_s3_error(403), True),
+    (_s3_error(404), False),  # the write creates a missing bucket
+    (_s3_error(503), False),
+    (OSError("unreachable"), False),
+])
+async def test_storage_probe_is_read_only_and_only_a_403_is_certain(monkeypatch, error, forbidden):
+    calls: list[str] = []
+    monkeypatch.setattr(assets, "_asset_config", lambda: {"bucket": "lumen-chat-assets"})
+    monkeypatch.setattr(assets, "_s3_client", lambda _config: _refusing_client(calls, error))
+
+    assert await assets.project_storage_forbidden("project-1") is forbidden
+    assert calls == ["head"]
+
+
 def test_put_object_omits_sse_header_only_for_explicit_none(tmp_path: Path, monkeypatch):
     path = tmp_path / "image.png"
     path.write_bytes(b"png")
@@ -486,12 +533,15 @@ async def test_link_output_assets_rejects_foreign_asset():
 
 
 def test_download_route_streams_owned_asset_without_cross_origin_redirect(asset_client, monkeypatch):
-    async def open_download(**kwargs):
+    async def find_download_asset(**kwargs):
         assert kwargs == {
             "asset_id": "f6d18ec7-c8d8-4db8-9bd7-2dceb0f0f68e",
             "user_id": "user-1",
             "project_id": "project-1",
         }
+        return SimpleNamespace(mime_type="text/csv")
+
+    async def open_object(_asset):
         return assets.AssetDownload(
             body=io.BytesIO(b"name,value\nlatency,12\n"),
             name="분석 report.csv",
@@ -499,7 +549,8 @@ def test_download_route_streams_owned_asset_without_cross_origin_redirect(asset_
             size_bytes=22,
         )
 
-    monkeypatch.setattr(asset_api.assets, "open_download", open_download)
+    monkeypatch.setattr(asset_api.assets, "find_download_asset", find_download_asset)
+    monkeypatch.setattr(asset_api.assets, "open_object", open_object)
     response = asset_client.get("/api/v1/chat/assets/f6d18ec7-c8d8-4db8-9bd7-2dceb0f0f68e/download")
 
     assert response.status_code == 200
@@ -576,3 +627,135 @@ async def test_provider_input_materializes_clean_pdf_only_when_document_gate_is_
 
 def test_asset_error_maps_cross_project_access_to_forbidden():
     assert asset_api._map_error(assets.AssetError("asset forbidden")).status_code == 403
+
+
+@pytest.mark.parametrize("frames,accepted", [(1, False), (2, True), (16, True), (17, False)])
+def test_generated_gif_inspection_bounds_each_animation(tmp_path, frames, accepted):
+    from PIL import Image
+
+    path = tmp_path / "content"
+    images = [Image.new("RGB", (4, 4), (index * 10, 0, 0)) for index in range(frames)]
+    images[0].save(path, format="GIF", save_all=True, append_images=images[1:], duration=200, loop=0)
+    if accepted:
+        assert asset_inspector.inspect(path, "image/gif") == {
+            "mime_type": "image/gif", "metadata": {"width": 4, "height": 4, "frame_count": frames},
+        }
+        if sys.platform != "darwin":
+            result = assets.inspect_generated_file(path, original_name="image.gif", media_type="image/gif")
+            assert result.mime_type == "image/gif" and result.metadata["frame_count"] == frames
+    else:
+        with pytest.raises(ValueError, match="GIF"):
+            asset_inspector.inspect(path, "image/gif")
+
+
+@pytest.mark.parametrize("markup", [
+    b"<?xml-stylesheet href='https://example.invalid/theme.css'?>",
+    b"<!DOCTYPE svg>",
+    b"<script/>",
+    b"<style/>",
+    b"<foreignObject/>",
+    b"<image href='https://example.invalid/raster.png'/>",
+    b"<path onload=''/>",
+    b"<path mask=\"image-set('https://example.invalid/resource' 1x)\"/>",
+    b"<path mask=\"-webkit-image-set('https://example.invalid/resource' 1x)\"/>",
+    b"<path fill=\"image('https://example.invalid/resource')\"/>",
+    b"<path color=\"src('https://example.invalid/resource')\"/>",
+    b"<path fill=\"cross-fade(red, blue)\"/>",
+    b"<path clip-path='circle(20%)'/>",
+    b"<path fill='url(https://example.invalid/paint)'/>",
+])
+def test_generated_svg_inspector_rejects_nonstatic_content(tmp_path, markup):
+    path = tmp_path / "content"
+    if markup.startswith((b"<!", b"<?")):
+        path.write_bytes(markup + b'<svg xmlns="http://www.w3.org/2000/svg"/>')
+    else:
+        path.write_bytes(b'<svg xmlns="http://www.w3.org/2000/svg">' + markup + b"</svg>")
+    with pytest.raises(ValueError, match="unsupported SVG"):
+        asset_inspector.inspect(path, "image/svg+xml")
+
+
+def test_generated_svg_inspector_accepts_static_utf8_vector_with_local_paint(tmp_path):
+    path = tmp_path / "content"
+    path.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" version="1.1" baseProfile="full" viewBox="0 0 1 1" '
+        'aria-label="Product image (front)"><title>그림</title>'
+        '<defs><linearGradient id="paint"><stop stop-color="#abc"/></linearGradient></defs>'
+        '<path d="M0 0L1 1" fill="url(#paint)"/></svg>', encoding="utf-8",
+    )
+    assert asset_inspector.inspect(path, "image/svg+xml") == {"mime_type": "image/svg+xml", "metadata": {}}
+    if sys.platform != "darwin":
+        result = assets.inspect_generated_file(path, original_name="image.svg", media_type="image/svg+xml")
+        assert result.mime_type == "image/svg+xml"
+        assert result.sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_generated_gif_requires_a_trailer(tmp_path):
+    from PIL import Image
+
+    path = tmp_path / "content"
+    Image.new("RGB", (2, 2)).save(path, format="GIF", save_all=True,
+        append_images=[Image.new("RGB", (2, 2), "blue")], duration=100)
+    path.write_bytes(path.read_bytes()[:-1])
+    with pytest.raises(ValueError, match="trailer"):
+        asset_inspector.inspect(path, "image/gif")
+
+
+def test_png_overlay_metadata_proves_transparency_and_oriented_dimensions(tmp_path):
+    from PIL import Image
+
+    path = tmp_path / "content"
+    overlay = Image.new("RGBA", (4, 2), "blue")
+    overlay.putpixel((0, 0), (0, 0, 0, 0))
+    overlay.save(path, format="PNG", exif=Image.Exif())
+    assert asset_inspector.inspect(path)["metadata"] == {"width": 4, "height": 2, "has_transparency": 1}
+    overlay.putpixel((0, 0), (0, 0, 0, 255))
+    exif = Image.Exif()
+    exif[274] = 6
+    overlay.save(path, format="PNG", exif=exif)
+    assert asset_inspector.inspect(path)["metadata"] == {"width": 2, "height": 4}
+
+
+@pytest.mark.parametrize("image_format", ["JPEG", "PNG", "WEBP"])
+@pytest.mark.parametrize("orientation,expected", [(None, (6, 4)), (3, (6, 4)), (6, (4, 6))])
+def test_uploaded_raster_formats_report_displayed_dimensions(tmp_path, image_format, orientation, expected):
+    from PIL import Image
+
+    path = tmp_path / "content"
+    exif = Image.Exif()
+    if orientation:
+        exif[274] = orientation
+    Image.new("RGB", (6, 4), "blue").save(path, format=image_format, exif=exif)
+    inspected = {"mime_type": f"image/{image_format.lower()}",
+                 "metadata": {"width": expected[0], "height": expected[1]}}
+    assert asset_inspector.inspect(path) == inspected
+    if sys.platform != "darwin":
+        upload = assets.inspect_file(path, original_name="upload")
+        assert (upload.mime_type, upload.metadata) == (inspected["mime_type"], inspected["metadata"])
+
+
+@pytest.mark.parametrize("size,accepted", [((8000, 5000), True), ((8001, 5000), False), ((10000, 10000), False)])
+def test_uploaded_image_pixel_limit(tmp_path, size, accepted):
+    from PIL import Image
+
+    path = tmp_path / "content"
+    Image.new("1", size).save(path, format="PNG")
+    if accepted:
+        assert asset_inspector.inspect(path)["metadata"] == {"width": size[0], "height": size[1]}
+    else:
+        with pytest.raises((ValueError, Image.DecompressionBombWarning)):
+            asset_inspector.inspect(path)
+    if sys.platform != "darwin":
+        if accepted:
+            assert assets.inspect_file(path, original_name="upload").metadata["width"] == size[0]
+        else:
+            with pytest.raises(assets.AssetError):
+                assets.inspect_file(path, original_name="upload")
+
+
+@pytest.mark.parametrize("media_type,size,allowed", [
+    ("image/jpeg", 6 * 1024 * 1024, True),   # a Gemini 4K JPEG
+    ("image/jpeg", 21 * 1024 * 1024, False),
+    ("text/csv", 6 * 1024 * 1024, False),    # other generated files keep 5 MiB
+])
+def test_generated_size_limit_follows_the_media_type(media_type, size, allowed):
+    assert (size <= assets._generated_limit(media_type)) is allowed

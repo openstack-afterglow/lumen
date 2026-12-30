@@ -18,6 +18,7 @@ from fastapi import FastAPI
 from uvicorn import Config, Server
 from uvicorn.protocols.http.h11_impl import H11Protocol
 
+from lumen.cache import close_cache
 from lumen.config import get_settings
 from lumen.db import close_db, init_db
 from lumen.logging_config import configure_logging
@@ -27,6 +28,13 @@ from lumen.services.infrastructure.bootstrap import _ca, make_bootstrap_router
 from lumen.services.infrastructure.config import RuntimeConfig
 from lumen.services.infrastructure.controller import ResourceController
 from lumen.services.infrastructure.dispatch import make_dispatch_router
+from lumen.services.infrastructure.drover_controller import (
+    DroverLifecycle,
+    managed_pool_names,
+    validate_static_cutovers,
+)
+from lumen.services.infrastructure.identity import make_identity_router
+from lumen.services.infrastructure.kubernetes import KubernetesProvider
 from lumen.services.infrastructure.nova import NovaProvider
 from lumen.services.infrastructure.transport import resolve_operator_key
 from lumen.services.infrastructure.zun import ZunProvider
@@ -67,6 +75,7 @@ def internal_app(config: RuntimeConfig) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.include_router(make_bootstrap_router(config, resolve_operator_key(config.dispatch_key)))
     app.include_router(make_dispatch_router(config))
+    app.include_router(make_identity_router(config))
     return app
 
 
@@ -90,6 +99,10 @@ def build_providers(config: RuntimeConfig) -> dict[str, object]:
     only in ``development``; production always builds real Nova/Zun providers so a
     stray environment variable can never substitute a fake backend in a real cloud.
     """
+    managed = managed_pool_names(config)
+    unmanaged = tuple(pool for pool in config.pools if pool.enabled and pool.name not in managed)
+    if not unmanaged:
+        return {}
     override = os.environ.get("LUMEN_CONTROLLER_PROVIDER_FACTORY", "").strip()
     if override:
         if os.environ.get("AFTERGLOW_ENV", "development").strip().lower() != "development":
@@ -97,17 +110,24 @@ def build_providers(config: RuntimeConfig) -> dict[str, object]:
         else:
             module_name, _, attribute = override.partition(":")
             factory = getattr(importlib.import_module(module_name), attribute)
-            result = factory(config)
+            result = factory(config.model_copy(update={"pools": unmanaged}) if managed else config)
             if isinstance(result, dict):
                 return {pool.name: result[pool.name] if pool.name in result else result[pool.backend]
-                        for pool in config.pools if pool.enabled}
-            return {pool.name: result for pool in config.pools if pool.enabled}
+                        for pool in config.pools if pool.enabled and pool.name not in managed}
+            return {pool.name: result for pool in config.pools if pool.enabled and pool.name not in managed}
     providers: dict[str, object] = {}
     if config.tls is None:
         raise ValueError("controller TLS material is required")
     ca_pem = Path(config.tls.ca_file).read_text(encoding="ascii")
     for pool in config.pools:
-        if not pool.enabled:
+        if not pool.enabled or pool.name in managed:
+            continue
+        if pool.backend == "kubernetes":
+            cluster = config.kubernetes_cluster(pool.profile.cluster_profile_id)
+            providers[pool.name] = KubernetesProvider(
+                cluster, pool, config.deployment_id,
+                controller_url=config.controller_url, controller_ca_pem=ca_pem,
+            )
             continue
         cloud = config.profile(pool.cloud_profile_id)
         provider = NovaProvider if pool.backend == "nova" else ZunProvider
@@ -118,8 +138,19 @@ def build_providers(config: RuntimeConfig) -> dict[str, object]:
 
 
 async def run_controller(config: RuntimeConfig, providers: dict[str, object], *,
-                         stop: asyncio.Event | None = None,
-                         db_pool_size: int = 20, db_overflow: int = 10) -> None:
+                         stop: asyncio.Event | None = None) -> None:
+    """Drain controller work before closing provider HTTP and credential clients."""
+    try:
+        await _run_controller(config, providers, stop=stop)
+    finally:
+        for provider in {id(value): value for value in providers.values()}.values():
+            close = getattr(provider, "close", None)
+            if close is not None:
+                await asyncio.to_thread(close)
+
+
+async def _run_controller(config: RuntimeConfig, providers: dict[str, object], *,
+                          stop: asyncio.Event | None = None) -> None:
     """Preflight providers and serve bootstrap/dispatch alongside reconciliation."""
     if config.tls is None:
         raise ValueError("controller TLS material is required")
@@ -140,15 +171,30 @@ async def run_controller(config: RuntimeConfig, providers: dict[str, object], *,
     if logger.isEnabledFor(logging.DEBUG):
         logger.debug("controller preflight state provider_count=%d tls_configured=%s",
                      len(providers), config.tls is not None)
+    managed = managed_pool_names(config)
+    drover_names = {intent.pool_name for intent in config.drover.clusters} if config.drover else set()
     for pool in config.pools:
         if pool.enabled:
+            if pool.name in managed:
+                if pool.name not in drover_names:
+                    raise ValueError(f"missing controller Drover intent for pool {pool.name}")
+                continue
             if pool.name not in providers:
                 raise ValueError(f"missing provider for pool {pool.name}")
             await asyncio.to_thread(providers[pool.name].preflight, pool)
     logger.info("controller preflight complete enabled_pools=%d", enabled_pools)
-    controller = ResourceController(config, providers, owner=f"{os.uname().nodename}-{uuid.uuid4()}",
-                                    db_pool_size=db_pool_size, db_overflow=db_overflow)
+    if drover_names:
+        logger.info("Drover managed pools awaiting trusted qualification count=%d", len(drover_names))
     server = internal_server(config)
+    drover = DroverLifecycle.from_config(config)
+    try:
+        controller = ResourceController(
+            config, providers, owner=f"{os.uname().nodename}-{uuid.uuid4()}", drover=drover,
+        )
+    except BaseException:
+        if drover is not None:
+            await drover.aclose()
+        raise
     server_task = asyncio.create_task(server.serve())
     reconcile_task = asyncio.create_task(controller.run())
 
@@ -186,6 +232,8 @@ async def run_controller(config: RuntimeConfig, providers: dict[str, object], *,
         ready_watcher.cancel()
         await asyncio.gather(server_task, reconcile_task, return_exceptions=True)
         await asyncio.gather(ready_watcher, return_exceptions=True)
+        if drover is not None:
+            await drover.aclose()
         logger.info("controller shutdown complete")
 
 
@@ -202,14 +250,17 @@ async def _serve() -> None:
     try:
         registry.load()
         await registry.start(build_host())
+        await validate_static_cutovers(config)
         providers = build_providers(config)
-        await run_controller(config, providers, db_pool_size=settings.database_pool_size,
-                             db_overflow=settings.database_max_overflow)
+        await run_controller(config, providers)
     finally:
         try:
             await registry.close()
         finally:
-            await close_db()
+            try:
+                await close_cache()
+            finally:
+                await close_db()
 
 
 def main() -> None:
@@ -220,3 +271,7 @@ def main() -> None:
     except Exception:
         logger.error("controller stopped with error")
         raise
+
+
+if __name__ == "__main__":
+    main()
